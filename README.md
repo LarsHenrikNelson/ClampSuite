@@ -4,22 +4,19 @@
 
 &nbsp;&nbsp;&nbsp;&nbsp;There are currently four different modules: MiniAnalysis, Current Clamp, oEPSC/LFP and Filter design. The program exports user settings for the interface, an individual JSON file for each acquisition, and an Excel file for the raw and processed data. Each module is built to allow the user to delete acquisitions, events or modify baselines or peak values. Each module allows for drag and drop to loading of files for analysis or to reload already analyzed files. As of now older ClampSuite json files may load but the data limit may not show correctly.
 
-## Installation for Anaconda
-1. Install an [Anaconda](https://www.anaconda.com/download/) or [Miniconda](https://docs.conda.io/en/latest/miniconda.html) distribution of Python and your operating system. Note you will need to use an anaconda prompt if you did not add anaconda to the path.
-2. Open an anaconda prompt / command prompt with `conda` for **python 3** in the path
-3. Create a new environment with `conda create --name clampsuite python=3.10`.
-4. To activate this new environment, run `conda activate clampsuite`
-5. Anaconda has an experimental option for [pip interoperability](https://docs.conda.io/projects/conda/en/latest/user-guide/configuration/pip-interoperability.html) that makes it easier to install packages using pip.
-6. To install run `pip install git+https://github.com/LarsHenrikNelson/Clampsuite.git` for the stable branch (main) or `pip install git+https://github.com/LarsHenrikNelson/Clampsuite.git@develop` for the development branch.
-7. Now run `python - m clampsuite` and you're all set.
-8. Running the command `pip show clampsuite` in the terminal will print the details of the version of clampsuite you installed.
+## Installation with uv
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), a fast Python package and project manager available for Windows, macOS and Linux.
+2. To install the stable branch (main) run `uv tool install git+https://github.com/LarsHenrikNelson/Clampsuite.git` or, for the development branch, `uv tool install git+https://github.com/LarsHenrikNelson/Clampsuite.git@develop`.
+3. Run `clampsuite` and you're all set.
 
-## Venv installation
-1. Open a shell or terminal.
-2. Create a virtual environment. On Windows I recommend using the Py installer so you can specify the Python version. If you are using Linux or Mac I recommend [Pyenv](https://github.com/pyenv/pyenv) to specify the Python version.
-3. Activate the virtual environment.
-4. To install run`pip install git+https://github.com/LarsHenrikNelson/Clampsuite.git` for the stable branch (main) or `pip install git+https://github.com/LarsHenrikNelson/Clampsuite.git@develop` for the development branch.
-5. Run `python -m clampsuite`
+Alternatively you can run ClampSuite without installing it with `uvx --from git+https://github.com/LarsHenrikNelson/Clampsuite.git clampsuite`. Running the command `uv tool list` in the terminal will print the details of the version of clampsuite you installed.
+
+## Development installation
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and clone this repository.
+2. Create the environment and install the package with its development tools by running `uv sync`.
+3. Run the program with `uv run clampsuite` (or `uv run python -m clampsuite`).
+4. Run the test suite with `uv run pytest tests/`.
+5. Lint with `uv run ruff check .` and type check with `uv run ty check`.
 
 
 <br/>

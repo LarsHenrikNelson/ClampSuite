@@ -31,13 +31,6 @@ plotting = [
 data = [
     "h5py"
 ]
-testing = [
-    "pytest>=6.0",
-    "pytest-cov",
-    "ruff",
-    "mypy",
-    "tox"
-]
 
 [project.urls]
 Homepage = "https://github.com/LarsHenrikNelson/ClampSuite"
@@ -52,15 +45,16 @@ version = {attr = "clampsuite.__version__"}
 [tool.setuptools.packages]
 find = {}
 
-[tool.mypy]
-mypy_path = "clampsuite"
-check_untyped_defs = true
-ignore_missing_imports = true
+[tool.ty.src]
+include = ["clampsuite", "tests"]
 
 [tool.ruff.lint]
 ignore = ["F401"]
 
 [dependency-groups]
 dev = [
-    "ruff>=0.14.9",
+    "pytest>=6.0",
+    "pytest-cov",
+    "ruff>=0.17.0",
+    "ty>=0.0.112",
 ]
