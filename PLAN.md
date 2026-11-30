@@ -1,0 +1,193 @@
+# ClampSuite — Development Plan & Status Tracker
+
+**v0.1.0 modernization** · created 2026-11-30 from a full repository audit
+
+> **READ THIS FILE FIRST IN EVERY SESSION.** It is the single source of truth for
+> what is being done, why, in what order, and what is off-limits. Work exactly
+> ONE chunk per session. Update this file when the chunk is done.
+>
+> Owner: Lars Henrik Nelson · Active branch: `dev_ref` · Target release: `v0.1.0`
+
+## 1. Boot-up context (read before touching code)
+
+| Item | Value |
+|---|---|
+| Package | `clampsuite` (repo: ClampSuite) |
+| Version | `0.1.0` in `clampsuite/__init__.py` (README/CHANGELOG still stale — CHUNK-10) |
+| Architecture | 3 tiers: `functions/` (pure computation) → class tier (`loader/`, `preprocess/`, `analysis/`, `manager/`, `output/`) → `gui/` (PySide6) |
+| Registries | `AnalysisRegistry` (`clampsuite/analysis/registry.py`), `PreprocessorRegistry` (`clampsuite/preprocess/base.py`) — dataclass-config driven, keys like `"current_clamp"`, `"chirp"` |
+| Loaders | `ScanImageLoader` (.mat), `JSONLoader` (.json), `ABFLoader` (.abf via neo) |
+| Data container | `AcquisitionData` + `PulseSegment` (`clampsuite/loader/acquisition_data.py`) |
+| Toolchain | **uv only** (`uv run ...`); `pyproject.toml` is the single source of truth |
+| Python | `>=3.10` (dev env 3.14.1); numpy pinned `<2.4` |
+| Test data | Committed ABF fixtures in `tests/data/abf/` (offline); ScanImage corpora from GIN (marker `network`) |
+| Branches | `dev_ref` = ACTIVE dev. `develop` (+95 vs main, 190 behind dev_ref) and `dev_alt` are STALE — removed in CHUNK-10 |
+
+**Recorded baseline (2026-11-30, pre-CHUNK-0):** `pytest -m "not network"` →
+**6 collection errors · 1 failure · 11 passed**. Suite is broken until CHUNK-1.
+
+## 2. Ground rules (do not violate)
+
+1. **One chunk per session.** Only the first non-✅ chunk on the board (respect its deps).
+2. A chunk is DONE only when every command in its **Done when** section passes.
+3. Never edit, test, lint, or type-check the **frozen zones** (below) unless a chunk says so.
+4. No `pip install`, no conda, no new dep files. Everything through `uv` / `pyproject.toml`.
+5. Docs (Sphinx) are OUT OF SCOPE except where a chunk explicitly says otherwise.
+6. When done: set status ✅ with date, append a Session-log entry, commit on `dev_ref`
+   (`refactor/CHUNK-N: ...`, `test/CHUNK-N: ...`, `chore/CHUNK-N: ...`).
+
+### Frozen zones
+| Zone | Path | Why |
+|---|---|---|
+| GUI (untested by decree) | `clampsuite/gui/**`, `clampsuite/__main__.py`, `clampsuite/resources.py` | Forms generate from new config classes but analysis-runner is mid-migration; do NOT test/refactor |
+| Legacy per-acq classes | `clampsuite/acq/**` | Only kept for GUI compatibility |
+| Legacy final analysis | `clampsuite/final_analysis/**` | GUI-era, depends on old `acq` API |
+
+## 3. Decision log (do not re-litigate)
+
+| Date | Decision | Rationale |
+|---|---|---|
+| 2026-11-30 | GUI is never tested in this effort | GUI frozen; forms OK, analysis runner broken mid-migration |
+| 2026-11-30 | uv-only toolchain ("uv-verse") | All packaging/lint/testing/type-check via uv + pyproject |
+| 2026-11-30 | Sphinx docs overhaul deferred | Docs very outdated; ignored for now |
+| 2026-11-30 | PySide6 stays a hard dependency | Keeps `python -m clampsuite` launching; extras split optional later |
+| 2026-11-30 | Delivery in byte-sized chunks | One chunk = one Cline session = one commit |
+
+## 4. Command reference
+
+| Purpose | Command |
+|---|---|
+| Fast offline test gate | `uv run pytest -m "not network" --cov=clampsuite --cov-report=term-missing` |
+| Real-data tests (GIN download) | `uv run pytest -m network` |
+| Lint | `uv run ruff check .` |
+| Format check | `uv run ruff format --check .` |
+| Type check | `uv run mypy clampsuite/functions clampsuite/loader clampsuite/preprocess clampsuite/analysis clampsuite/manager clampsuite/output clampsuite/types.py` (widens to `clampsuite` in CHUNK-6) |
+| Sync env | `uv sync --group dev` |
+
+## 5. Chunk status board
+
+Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
+
+| ID | Chunk | Depends on | Status |
+|---|---|---|---|
+| C0 | uv toolchain consolidation | — | ☐ |
+| C1 | Clear dead tests → green baseline | C0 | ☐ |
+| C2 | Analysis wiring + registry safety net | C1 | ☐ |
+| C3 | Preprocess fixes + tests | C1 | ☐ |
+| C4 | ExpManager fixes + test rewrite | C2 | ☐ |
+| C5 | Ruff bring-up | C1 | ☐ |
+| C6 | mypy bring-up | C5 | ☐ |
+| C7 | CI revamp (uv on Actions) | C5, C6 | ☐ |
+| C8a | Tests: functions/current_clamp | C3 | ☐ |
+| C8b | Tests: functions/mspsc + template | C3 | ☐ |
+| C8c | Tests: functions/curve_fit | C3 | ☐ |
+| C8d | Tests: functions lfp/evoked_psc/general/kde/utilities | C3 | ☐ |
+| C8e | Tests: analysis/current_clamp | C2–C4 | ☐ |
+| C8f | Tests: analysis/chirp | C2–C4 | ☐ |
+| C8g | Tests: analysis/postsynaptic | C2–C4 | ☐ |
+| C8h | Tests: analysis/spontaneous_spikes | C2–C4 | ☐ |
+| C8i | Tests: json_loader round-trip; scanimage audit | C4 | ☐ |
+| C8j | Tests: output/write_to_atf | — | ☐ |
+| C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
+| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 | ☐ |
+
+## 6. Chunk specifications
+
+### C0 — uv toolchain consolidation
+**Goal:** pyproject.toml = only env definition; everything runs through uv.
+- Move dev deps into `[dependency-groups] dev` (ruff, pytest, pytest-cov, mypy); drop `[project.optional-dependencies].testing` and unconfigured `tox`.
+- Delete stale specs: `requirements.txt`, `requirements_dev.txt`, `env.yml`, `dev_env.yml`.
+- Add `[tool.coverage]`: source `clampsuite`, omit `gui/**`, `acq/**`, `final_analysis/**`, `resources.py`.
+- Check lock resolves on 3.14 with numpy `<2.4` (if not: add `numpy>=2.3.1; python_version>="3.14"` marker).
+**Done when:** `uv lock` ok; `uv sync --group dev` ok; `uv run python -c "import clampsuite"` ok; offline suite matches recorded baseline.
+
+### C1 — Clear dead tests → green baseline
+**Goal:** offline suite collects and passes so later chunks have a gate.
+- Delete (target deleted symbols): `tests/current_clamp_acq_test.py`, `tests/mini_acq_test.py`, `tests/oepsc_acq_test.py`, `tests/lfp_acq_test.py`, `tests/filter_acq_test.py`, `tests/functions/filter_functions_test.py` (superseded in C3).
+- Rewrite `tests/exp_manager_test.py` minimally for current API (full rewrite in C4). Remove `ExpManager.windows` and old `create_exp`/`load_acq` tests.
+**Done when:** `uv run pytest -m "not network"` → 0 errors, 0 failures.
+
+### C2 — Analysis wiring + registry safety net
+**Goal:** registry is coherent and import-side-effect guaranteed.
+- `clampsuite/analysis/__init__.py`: also import `evoked` and `lfp` (BUG-03).
+- Renames: `CurrentClampEpoch`→`ChirpEpoch` (`analysis/chirp/epoch.py`), `EvokedPSCEpoch`→`LFPEpoch` (`analysis/lfp/epoch.py`), `AcquisitionAnalysis`→`EvokedPSCAcquisition` (`analysis/evoked/acq.py`) / `LFPAcquisition` (`analysis/lfp/acq.py`); fix copied current-clamp docstrings.
+- Add `tests/analysis/test_registry.py`: `import clampsuite` registers all analyses; every epoch key resolves acq/acq-config/epoch-config; unknown keys raise ValueError.
+**Done when:** new test passes; offline suite green.
+
+### C3 — Preprocess fixes + tests
+**Goal:** replacement layer for old `filtering_functions` is correct + covered.
+- Fix (BUG-07/08): `EWMAFilter.__call__` (missing), `SavgolFilter` honoring mode/deriv/delta, verify FIRFilter zero-phase branch, `AcquisitionData.get_baseline()` (`np.full(baseline, data)` + unbound local).
+- Add `tests/preprocess/`: filter (IIR bessel/butter ±zero, FIR, Remez, Savgol, Wiener, Median, NoFilter + `check_*_filter_input` matrix — reuse conftest iir fixtures), detrend, resample (incl. `fs_multiplier`→`AcquisitionData.fs`), registry behavior.
+**Done when:** offline suite green; `uv run mypy clampsuite/preprocess clampsuite/loader` clean for those packages.
+
+### C4 — ExpManager correctness + full test rewrite
+**Goal:** orchestration tier works end-to-end.
+- Fix BUG-05/06: `analyze()`/`get_all_data()` contract (string keys vs config instances; call `analyzer.analyze()`), `add_prepocessor`→`add_preprocessor`, `prepocessing_params`→`preprocessing_params`.
+- Rewrite `tests/exp_manager_test.py`: loader auto-detect by suffix (.mat/.json/.abf/unsupported → ValueError), `load_acqs` with ABF fixtures, preprocessor apply, analyze→get_all_data end-to-end (step + ramp sweeps, current_clamp and chirp configs).
+**Done when:** offline suite green.
+
+### C5 — Ruff bring-up
+**Goal:** lint gate that can fail.
+- pyproject: `target-version="py310"`, select `I`, `UP`; replace blanket `F401` ignore with `per-file-ignores` for `**/__init__.py`; `extend-exclude` the frozen zones.
+- `uv run ruff check . --fix` then `uv run ruff format .`; review diff (autofix falls back to omit).
+**Done when:** `uv run ruff check .` and `uv run ruff format --check .` exit 0 outside frozen zones.
+
+### C6 — mypy bring-up
+**Goal:** typed core packages.
+- Loop: `uv run mypy clampsuite/functions` → fix → add next package (loader, preprocess, analysis, manager, output) until full non-frozen surface passes.
+**Done when:** the §4 mypy command exits 0.
+
+### C7 — CI revamp
+**Goal:** CI tests the branch you actually work on, with real gates.
+- Replace `.github/workflows/develop.yml` + `main.yml`: trigger PR/push to `dev_ref`, `astral-sh/setup-uv`, NO `--exit-zero`. Jobs: lint, typecheck, offline tests (matrix 3.10–3.14, ubuntu + one windows leg) with coverage; network GIN job optional/scheduled with existing cache.
+**Done when:** PR to `dev_ref` runs all jobs green.
+
+### C8a–C8j — Coverage build-out (one module per session)
+Each: synthetic-signal tests; keep arrays deterministic; run coverage before/after; raise `--cov-fail-under` as chunks land. Targets: `functions/**` ≥85%; `analysis/**`, `loader/**`, `preprocess/**` ≥70% (floors enforced from C8e onward). Analysis chunks re-create the coverage the deleted C1 tests provided, against the NEW classes.
+
+- **C8a** `functions/current_clamp/**` — threshold methods incl. `allen_institute`, velocity, width, AHP, adaptation, membrane τ, spike_setting, AUC, voltage_funcs.
+- **C8b** `functions/mspsc/**` + `functions/template_psc.py` — deconvolve, event finding/baseline/peak, template.
+- **C8c** `functions/curve_fit/**` — each model: known-parameter synthetic recovery within tolerance.
+- **C8d** `functions/lfp`, `functions/evoked_psc.py`, `functions/general.py`, `functions/kde.py`, `functions/utilities.py`.
+- **C8e** `analysis/current_clamp` acq+epoch — synthetic + ABF fixtures; analyze→features→data contract.
+- **C8f** `analysis/chirp` — regressions for impedance-key/FFT-length/truncation fixes.
+- **C8g** `analysis/postsynaptic` — incl. outward-current detection regression for mscpc fix.
+- **C8h** `analysis/spontaneous_spikes`.
+- **C8i** `loader/json_loader` save→load round-trip + `loader/scanimage_loader` audit (network).
+- **C8j** `output/write_to_atf.py` round-trip via `tmp_path`.
+
+### C9 — Port GIN network tests to new classes (optional)
+- Port the old GIN-corpus tests (msn_current_clamp, msn_mepsc, msn_olfp, msn_oepsc, paired_pulse) to the new analysis classes under the existing `network` marker; run as the scheduled CI job from C7.
+**Done when:** `uv run pytest -m network` green for ported tests (network access required).
+
+### C10 — Release hygiene
+- Author `CHANGELOG.md` 0.1.0 incl. **Breaking changes** (ExpManager API, filters→Preprocessors, acq classes→analysis classes).
+- Sync version strings: fix `docs/source/conf.py` double `release` assignment; minimal README refresh (version, uv quickstart, branch, `python -m clampsuite` typo); rewrite `script_example.py` to the Registry API.
+- Branches: retire `develop` + `dev_alt`; merge `dev_ref`→`main`; tag `v0.1.0`.
+- Packaging sanity: `uv build`; install the wheel in a fresh venv; run the offline suite against it.
+**Done when:** green CI on `main` with tag `v0.1.0`.
+
+## 7. Bug & findings ledger (2026-11-30 audit — cite IDs, don't re-audit)
+
+| ID | Location | Finding | Fixed by |
+|---|---|---|---|
+| BUG-01 | 6 test modules in `tests/` | Import deleted symbols (`clampsuite.acq.CurrentClampAcq` etc.; `functions.filtering_functions` gone) → collection errors | C1 |
+| BUG-02 | `tests/exp_manager_test.py::test_exp_manager_data` | Asserts old API `ExpManager.windows` → AttributeError | C1/C4 |
+| BUG-03 | `clampsuite/analysis/__init__.py` | `evoked`/`lfp` not imported → never registered; `get_epoch("lfp")` raises after plain `import clampsuite` | C2 |
+| BUG-04 | `analysis/chirp/epoch.py`, `analysis/lfp/epoch.py`, `analysis/evoked/acq.py`, `analysis/lfp/acq.py` | Copy-paste names: `CurrentClampEpoch` at key "chirp"; `EvokedPSCEpoch` at key "lfp"; two `AcquisitionAnalysis` classes | C2 |
+| BUG-05 | `clampsuite/manager/exp_manager.py` | `analyze()` passes config object to `get_epoch()` (wants str key), never calls `analyzer.analyze()`, `cfg.analysis_key` misfires; `get_all_data()` calls `.features()` on dict-of-epochs | C4 |
+| BUG-06 | `clampsuite/manager/exp_manager.py` | Typos: `add_prepocessor`, `self.prepocessing_params` | C4 |
+| BUG-07 | `clampsuite/preprocess/filter.py` | `EWMAFilter` defines `ewma_filter` but no `__call__`; `SavgolFilter` ignores its `mode`/`deriv`/`delta` fields; `FIRFilter` zero/branch naming needs verification | C3 |
+| BUG-08 | `clampsuite/loader/acquisition_data.py::get_baseline` | `np.full(baseline, data)` wrong; `baseline` unbound when no Detrend preprocessor in path | C3 |
+| BUG-09 | `.github/workflows/*` | `ruff --exit-zero` (never fails); `ref: develop` pinned to stale branch; dev_ref never tested; no mypy; matrix stops at 3.12 | C7 |
+| BUG-10 | version strings | `__init__.py` 0.1.0 vs CHANGELOG 0.0.5 vs README v0.0.4 vs `conf.py` `release` assigned twice (0.0.4→0.0.5) | C10 |
+| BUG-11 | dep specs | `requirements.txt` missing `neo`/`KDEpy`; `env.yml` PyQt5-era; `requirements_dev.txt` black/tox unconfigured; 5 overlapping env definitions | C0 |
+| BUG-12 | `script_example.py` (root) | Demonstrates old ExpManager API (`create_exp`, `analyze_exp`...) | C10 |
+| BUG-13 | branches | `develop` 95 ahead of main but 190 behind dev_ref; `dev_alt` stale | C10 |
+
+## 8. Session log (append newest first)
+
+> Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-11-30 — PLAN created
+- Full audit performed; baselines recorded; chunks C0–C10 agreed; decisions logged.
