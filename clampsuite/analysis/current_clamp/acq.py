@@ -416,7 +416,9 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
     def iei_fit(self) -> dict[str, float]:
         if len(self._spikes) > 3:
             fit = SExpDecay()
-            spike_peaks = [i["peak_index"] for i in self._spikes] / self.acq_data.fs
+            spike_peaks = (
+                np.array([i["peak_index"] for i in self._spikes]) / self.acq_data.fs
+            )
             ieis = np.diff(spike_peaks)
 
             params = fit.fit(
