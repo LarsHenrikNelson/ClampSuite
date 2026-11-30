@@ -7,7 +7,7 @@ import numpy as np
 from neo.rawio import AxonRawIO
 from scipy import signal
 
-from .acquisition_data import AcquisitionData
+from .acquisition_data import AcquisitionData, PulseSegment
 from .base_loader import BaseLoader
 
 
@@ -44,50 +44,78 @@ class ABFLoader(BaseLoader):
         return acq
 
     def process_secondary_channel(self, file: AxonRawIO, segment: int, acq_dict: dict):
+        """Find the pulse window from a recorded command channel."""
         temp = self.load_segment(file, segment, channel_index=self.secondary_channel)
         abs_tt = np.abs(np.diff(temp))
         ppeaks, _ = signal.find_peaks(abs_tt)
         threshold = np.mean(abs_tt[ppeaks])
         indexes = np.where(abs_tt > threshold * 3)[0]
         if len(indexes) > 0:
-            acq_dict["_pulse_start_index"] = indexes[0]
-            if len(indexes) > 1:
-                acq_dict["_pulse_end_index"] = indexes[1]
-            else:
-                acq_dict["_pulse_end_index"] = len(temp)
-            acq_dict["acq_type"] = "other"
+            start = int(indexes[0])
+            end = int(indexes[1]) if len(indexes) > 1 else int(temp.size)
         else:
-            acq_dict["_pulse_start_index"] = 0
-            acq_dict["_pulse_end_index"] = len(temp)
-            acq_dict["acq_type"] = "other"
-            acq_dict["pulse_amp"] = 0
+            start = 0
+            end = int(temp.size)
+        fs = file.header["signal_channels"][self.secondary_channel][2]
+        acq_dict["pulse_segments"] = [
+            PulseSegment(0.0, start / fs * 1000, 0.0, "step"),
+            PulseSegment(start / fs * 1000, (end - start) / fs * 1000, 0.0, "step"),
+            PulseSegment(end / fs * 1000, (temp.size - end) / fs * 1000, 0.0, "step"),
+        ]
+        acq_dict["acq_type"] = "other"
 
     def get_units(self, file, channel=0):
         return file._axon_info["listADCInfo"][channel]["ADCChUnits"].decode()
 
     def pulse_from_epoch(self, file: AxonRawIO, acq_dict: dict[int, dict]):
+        """Build the pulse segment list from the Clampex epoch table.
+
+        Every epoch of the first DAC with epoch info becomes one
+        ``PulseSegment``. Epoch durations and levels are stored in
+        milliseconds and incremented per sweep (acquisition) with the epoch
+        increment values. A final baseline segment is added when the epochs
+        do not cover the full acquisition.
+        """
         epoch_info = file._axon_info["dictEpochInfoPerDAC"]
-        epoch_key = next(iter(epoch_info.keys()))
-        epoch_type = epoch_info[epoch_key][1]["nEpochType"]
-        pulse_start_index = epoch_info[epoch_key][0]["lEpochInitDuration"]
-        pulse_end_index = (
-            epoch_info[epoch_key][1]["lEpochInitDuration"] + pulse_start_index
-        )
-        amp_start = epoch_info[epoch_key][0]["fEpochInitLevel"]
-        amp_start_increment = epoch_info[epoch_key][0]["fEpochLevelInc"]
-        current_start = amp_start
-        amp_increment = epoch_info[epoch_key][1]["fEpochLevelInc"]
-        amp_start = epoch_info[epoch_key][1]["fEpochInitLevel"]
+        dac_key = next(iter(epoch_info.keys()))
+        epochs = epoch_info[dac_key]
+        epoch_numbers = sorted(epochs.keys())
+        fs = file.header["signal_channels"][self.main_channel][2]
         acqs_keys = sorted(acq_dict.keys())
-        current_amp = amp_start
-        for key in acqs_keys:
-            acq_dict[key]["_pulse_start_index"] = pulse_start_index
-            acq_dict[key]["_pulse_end_index"] = pulse_end_index
-            acq_dict[key]["acq_type"] = self._epoch_map[epoch_type]
-            acq_dict[key]["pulse_amp"] = current_amp
-            acq_dict[key]["amp_start"] = current_start
-            current_amp += amp_increment
-            current_start += amp_start_increment
+        for sweep, key in enumerate(acqs_keys):
+            segments = []
+            cursor = 0
+            for num in epoch_numbers:
+                epoch = epochs[num]
+                duration = (
+                    epoch["lEpochInitDuration"]
+                    + epoch.get("lEpochDurationInc", 0) * sweep
+                )
+                amp = epoch["fEpochInitLevel"] + epoch.get("fEpochLevelInc", 0) * sweep
+                seg_type = self._epoch_map.get(epoch["nEpochType"], "other")
+                segments.append(
+                    PulseSegment(
+                        cursor / fs * 1000,
+                        duration / fs * 1000,
+                        float(amp),
+                        seg_type,
+                    )
+                )
+                cursor += duration
+            array_size = acq_dict[key]["array"].size
+            if cursor < array_size:
+                segments.append(
+                    PulseSegment(
+                        cursor / fs * 1000,
+                        (array_size - cursor) / fs * 1000,
+                        0.0,
+                        "step",
+                    )
+                )
+            acq_dict[key]["pulse_segments"] = segments
+            acq_dict[key]["acq_type"] = (
+                segments[1].seg_type if len(segments) > 1 else segments[0].seg_type
+            )
 
     def process_acquisitions(self, file: AxonRawIO) -> dict:
         op_mode = file._axon_info["protocol"]["nOperationMode"]
@@ -123,7 +151,7 @@ class ABFLoader(BaseLoader):
             acq_dict["cycle"] = self.cycle_count
             acq_dict["name"] = f"{filename}_{str(self.acq_count).zfill(3)}"
             acq_dict["acq_type"] = "other"
-            acq_dict["pulse_pattern"] = str(i)
+            acq_dict["pulse_pattern"] = int(i)
 
             acq_dict["gain"] = file.header["signal_channels"][self.main_channel][5]
             acq_dict["offset"] = file.header["signal_channels"][self.main_channel][6]
@@ -133,11 +161,15 @@ class ABFLoader(BaseLoader):
             acq_dict["rc_check_pulse_start_index"] = acq_dict["array"].size
             acq_dict["rc_check_pulse_end_index"] = acq_dict["array"].size
             acq_dict["rc_amp"] = 0
-            acq_dict["_pulse_start_index"] = 0
-            acq_dict["_pulse_end_index"] = acq_dict["array"].size
-            acq_dict["pulse_amp"] = 0.0
-            acq_dict["amp_start"] = 0.0
             acq_dict["_fs"] = file.header["signal_channels"][self.main_channel][2]
+            acq_dict["pulse_segments"] = [
+                PulseSegment(
+                    0.0,
+                    acq_dict["array"].size / acq_dict["_fs"] * 1000,
+                    0.0,
+                    "step",
+                )
+            ]
             acq_dict["units"] = self.get_units(file, channel=0)
             temp_dict[self.acq_count] = acq_dict
             self.callback_func(f"Acquisition {i + 1} of {nacqs} from {filename}")
