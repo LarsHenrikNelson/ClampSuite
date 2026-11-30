@@ -2,29 +2,9 @@ import json
 import math
 import re
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
-from typing import Literal, Union
-from urllib import request
 
 import numpy as np
 from scipy.io import loadmat, matlab
-
-from .startup import check_dir
-
-SCANIMAGE_DATA_URL = (
-    "https://gin.g-node.org/LarsHenrikNelson/ClampSuite/raw/master/ScanImage"
-)
-CSJSON_DATA_URL = (
-    "https://gin.g-node.org/LarsHenrikNelson/ClampSuite/raw/master/CS_JSON"
-)
-URLS = {
-    "interneuron_current_clamp": ([281, 332], "AD0_"),
-    "msn_current_clamp": ([1, 56], "AD0_"),
-    "msn_mepsc": ([61, 70], "AD0_"),
-    "msn_olfp": ([1, 10], "AD1_"),
-    "msn_oepsc": ([1, 10], "AD0_"),
-    "interneuron_mepsc": ([1, 10], "AD0_"),
-    "paired_pulse": ([1, 10], "AD0_"),
-}
 
 
 def load_mat(filename: str | Path) -> dict:
@@ -334,26 +314,3 @@ def load_json_file(path: str | Path) -> dict:
         ]:
             data[key] = np.array(data[key])
     return data
-
-
-def download_test_acquisitions(
-    parent_url: str,
-    acq_type: str,
-    acq_prefix: str,
-    acqs: list[int],
-    cache_path=None,
-    filetype: Literal["json", "mat"] = "mat",
-):
-    if cache_path is None:
-        download_dir = check_dir()
-    cache_path = download_dir / acq_type
-    if not cache_path.exists():
-        cache_path.mkdir()
-    files = []
-    for i in range(acqs[0], acqs[1] + 1):
-        temp_url = f"{parent_url}/{acq_type}/{acq_prefix}{i}.{filetype}"
-        temp_cache = cache_path / f"{acq_prefix}{i}.{filetype}"
-        files.append(temp_cache)
-        if not temp_cache.exists():
-            _ = request.urlretrieve(temp_url, temp_cache)
-    return files

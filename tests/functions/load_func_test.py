@@ -1,17 +1,22 @@
 from pathlib import Path
 
+import pytest
+
 from clampsuite.functions.load_functions import (
-    SCANIMAGE_DATA_URL,
-    URLS,
-    download_test_acquisitions,
     find_stim_pulse_data,
     find_stim_pulses,
     load_json_file,
     load_mat,
     load_scanimage_file,
 )
+from tests.data_downloads import (
+    SCANIMAGE_DATA_URL,
+    URLS,
+    download_test_acquisitions,
+)
 
 
+@pytest.mark.network
 def test_download():
     acq_type = "msn_current_clamp"
     prefix = URLS[acq_type][1]

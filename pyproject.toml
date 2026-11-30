@@ -64,3 +64,9 @@ ignore = ["F401"]
 dev = [
     "ruff>=0.14.9",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    'network: test downloads data from the GIN server (deselect with -m "not network")',
+]
