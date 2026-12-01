@@ -52,6 +52,8 @@
 | 2026-11-30 | Sphinx docs overhaul deferred | Docs very outdated; ignored for now |
 | 2026-11-30 | PySide6 stays a hard dependency | Keeps `python -m clampsuite` launching; extras split optional later |
 | 2026-11-30 | Delivery in byte-sized chunks | One chunk = one Cline session = one commit |
+| 2026-12-01 | Type checker is `ty` (Astral), not mypy | Owner preference; C6 rewritten for ty. mypy mentions in the C0/C3 specs and session log are historical records, not targets |
+
 
 ## 4. Command reference
 
@@ -61,7 +63,7 @@
 | Real-data tests (GIN download) | `uv run pytest -m network` |
 | Lint | `uv run ruff check .` |
 | Format check | `uv run ruff format --check .` |
-| Type check | `uv run mypy clampsuite/functions clampsuite/loader clampsuite/preprocess clampsuite/analysis clampsuite/manager clampsuite/output clampsuite/types.py` (widens to `clampsuite` in CHUNK-6) |
+| Type check | `uv run ty check` (frozen zones excluded via `[tool.ty]`; config added in C6) |
 | Sync env | `uv sync --group dev` |
 
 ## 5. Chunk status board
@@ -76,7 +78,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C3 | Preprocess fixes + tests | C1 | ✅ 2026-12-01 |
 | C4 | ExpManager fixes + test rewrite | C2 | ✅ 2026-12-01 |
 | C5 | Ruff bring-up | C1 | ☐ |
-| C6 | mypy bring-up | C5 | ☐ |
+| C6 | ty bring-up | C5 | ☐ |
 | C7 | CI revamp (uv on Actions) | C5, C6 | ☐ |
 | C8a | Tests: functions/current_clamp | C3 | ☐ |
 | C8b | Tests: functions/mspsc + template | C3 | ☐ |
@@ -132,10 +134,12 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 - `uv run ruff check . --fix` then `uv run ruff format .`; review diff (autofix falls back to omit).
 **Done when:** `uv run ruff check .` and `uv run ruff format --check .` exit 0 outside frozen zones.
 
-### C6 — mypy bring-up
-**Goal:** typed core packages.
-- Loop: `uv run mypy clampsuite/functions` → fix → add next package (loader, preprocess, analysis, manager, output) until full non-frozen surface passes.
-**Done when:** the §4 mypy command exits 0.
+### C6 — ty bring-up
+**Goal:** typed core packages using Astral's `ty` (per 2026-12-01 decision — replaces the original mypy plan).
+- Swap the checker in `pyproject.toml`: remove `mypy` from `[dependency-groups] dev` and delete the `[tool.mypy]` section; add `ty` to dev deps and a `[tool.ty.src]` exclude for the frozen zones (`clampsuite/gui/**`, `clampsuite/acq/**`, `clampsuite/final_analysis/**`, `clampsuite/resources.py`). `uv sync --group dev` after.
+- Loop: `uv run ty check` → fix diagnostics in non-frozen code → repeat until clean. No fixes inside frozen zones; if a frozen-zone file must stay importable but noisy, silence with narrowly scoped ignores rather than editing logic.
+- Note: C3's mypy gate already cleaned `preprocess`/`loader`; expect those to pass quickly under ty, the rest is new surface.
+**Done when:** `uv run ty check` exits 0.
 
 ### C7 — CI revamp
 **Goal:** CI tests the branch you actually work on, with real gates.
@@ -189,6 +193,12 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — PLAN amendment: ty replaces mypy (no chunk executed)
+- Owner request: type checking moves from mypy to Astral's `ty`. The uv-only toolchain stands unchanged (C0 already enforced it; decision-log row kept).
+- Updated §4 type-check command and the C6 spec to ty; added a decision-log row. mypy mentions inside the C0/C3 specs and older session-log entries were left as-is — they record what was actually run, and the log is append-only.
+- `pyproject.toml` deliberately untouched this session: the mypy→ty dependency/config swap is C6's first step (one chunk per session). mypy is still installed; ty is not yet.
+- C7's "typecheck" CI job from C6 will therefore run `ty check` on Actions.
 
 ### 2026-12-01 — C4 ✅ (commit pending owner review)
 - BUG-06 fixed in `manager/exp_manager.py`: `add_prepocessor` → `add_preprocessor`, `self.prepocessing_params` → `self.preprocessing_params`. Verified by repo-wide search that nothing (incl. the frozen GUI) referenced the misspelled names. `add_preprocessor` now also records the added preprocessors in `preprocessing_params` (the attribute was previously dead weight; useful later for JSON round-trip in C8i).
