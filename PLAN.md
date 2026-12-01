@@ -74,7 +74,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C1 | Clear dead tests → green baseline | C0 | ✅ 2026-12-01 |
 | C2 | Analysis wiring + registry safety net | C1 | ✅ 2026-12-01 |
 | C3 | Preprocess fixes + tests | C1 | ✅ 2026-12-01 |
-| C4 | ExpManager fixes + test rewrite | C2 | ☐ |
+| C4 | ExpManager fixes + test rewrite | C2 | ✅ 2026-12-01 |
 | C5 | Ruff bring-up | C1 | ☐ |
 | C6 | mypy bring-up | C5 | ☐ |
 | C7 | CI revamp (uv on Actions) | C5, C6 | ☐ |
@@ -189,6 +189,16 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — C4 ✅ (commit pending owner review)
+- BUG-06 fixed in `manager/exp_manager.py`: `add_prepocessor` → `add_preprocessor`, `self.prepocessing_params` → `self.preprocessing_params`. Verified by repo-wide search that nothing (incl. the frozen GUI) referenced the misspelled names. `add_preprocessor` now also records the added preprocessors in `preprocessing_params` (the attribute was previously dead weight; useful later for JSON round-trip in C8i).
+- BUG-05 fixed: `analyze()` now derives the registry key via `cfg.analysis_key()` (before: passed the config *instance* to `get_epoch()` and indexed `self.analysis` with the un-called `cfg.analysis_key` method object), builds one epoch analyzer per epoch from the config, calls `load_acquisitions()` and — newly — `analyzer.analyze()` (per-acquisition analysis never ran before). `get_all_data()` now iterates the `{analysis_key: {epoch_id: analyzer}}` structure, calls `features()` per analyzer and returns `{analysis_key: {epoch_id: df_dict}}` (before: called `.features()` on the inner dict → AttributeError). Contract documented in docstrings and pinned by tests.
+- Typing cleanup while touching the file: `analysis_config: list[BaseConfig]`, `analysis: dict[str, dict[int, BaseEpochAnalysis]]`, `loader: BaseLoader | None`, `load_acqs` path normalization rewritten (`paths: list[Path]`, was pre-existing mypy union-attr errors). `uv run mypy clampsuite/manager` → clean (2 files).
+- Rewrote `tests/exp_manager_test.py` (7 → 14 tests): default state incl. `preprocessing_params`, `set_callback`, ABF autodetect (Path + str, committed fixture), `.mat`/`.json` autodetect via stubbed `load_files` (no GIN/network needed), loader persistence across calls (first suffix wins), multi-ABF load (both fixtures, structure checks), `add_preprocessor` application (`NoFilter` + `Mean`: preprocessors attached to every loaded acq, `Mean` yields zero-mean processed data, `get_baseline` returns gain-corrected raw mean), `add_preprocessor` before loading records only, `add_analyses` with real config instances, empty `get_all_data()` → `{}`. End-to-end with deterministic synthetic sweeps: two epochs × (subthreshold step, spiking step with 3 spikes @10 kHz, hyperpolarizing step with sag, ramp) → current_clamp asserts `analyze()` string-key contract + per-acquisition run, `Freq (Hz) > 0`, finite `Delta V (mV)`, finite sag on the hyperpolarizing sweep, and `Rheobase (pA)` = 150/250 per epoch; chirp end-to-end with a synthesized 1→500 Hz stimulus matrix (columns keyed by `acq_number`) asserts finite impedance, `q > 0`, `frequency_hz` inside `(f0, f1)`, and the `Acq Parameters`/`Frequency`/`Epoch Parameteres` table keys; multi-config test runs current_clamp + chirp on the same epochs and asserts raw data is not consumed.
+- No changes needed in `analysis/**` — the C2 classes satisfied the contract as-is once the manager called them correctly.
+- Deltas: `103 passed` → **`110 passed · 20 deselected · 0 errors · 0 failures`**; `exp_manager.py` coverage 100%; TOTAL 35% → 54%.
+- Surprise: `ABFLoader.load_files` folds *all* files of one call into a single epoch (`epoch_count` incremented once per call, cycles per file) — multi-file loads land in one epoch keyed by that single id; noted for C8i/user expectations, not changed here.
+- Follow-ups: `chirp/epoch.py` still writes the `"Epoch Parameteres"` typo key and stores a `Series` (not DataFrame) there — left for C8f. `script_example.py` (C10) and root `testing.py` (scratch, out of plan) still demonstrate the old API. Commit `fix/C4: ...` left to owner (per session agreement).
 
 ### 2026-12-01 — C3 ✅ (commit pending owner review)
 - BUG-07 fixed in `preprocess/filter.py`: `EWMAFilter` got its missing `__call__` (delegates to `ewma_filter`); `SavgolFilter.__call__` now passes `deriv`/`delta`/`mode` through to `savgol_filter`; `MedianFilter.__call__` had a *possibly-unbound* `order` (`int` default never assigned — would raise `UnboundLocalError` at runtime), fixed with unconditional `int(self.order)`.
