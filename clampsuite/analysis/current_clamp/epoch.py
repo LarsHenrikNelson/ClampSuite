@@ -3,8 +3,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from ...functions.current_clamp import ThresholdType
-from ...functions.curve_fit import Log, Sigmoid, fit_iv
+from ...functions.curve_fit import Sigmoid, fit_iv
 from ...functions.utilities import map_keys
 from ...loader.acquisition_data import AcquisitionData
 from ..base import BaseConfig, BaseEpochAnalysis

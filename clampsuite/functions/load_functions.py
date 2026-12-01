@@ -261,7 +261,7 @@ def load_json_file_legacy(path: str | Path) -> dict:
     things that I have changed over the course of the program so
     that all of our saved files can be loaded.
     """
-    with open(path, "r") as rf:
+    with open(path) as rf:
         data = json.load(rf, cls=NumpyDecoder)
     if data["analysis"] == "oepsc":
         if not data.get("find_ct"):
@@ -298,7 +298,7 @@ def load_json_file(path: str | Path) -> dict:
     things that I have changed over the course of the program so
     that all of our saved files can be loaded.
     """
-    with open(path, "r") as rf:
+    with open(path) as rf:
         data = json.load(rf, cls=NumpyDecoder)
     if data["analysis"] == "oepsc":
         if not data.get("find_ct"):

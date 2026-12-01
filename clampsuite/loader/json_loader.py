@@ -1,8 +1,8 @@
 import json
+from collections.abc import Callable, Sequence
 from math import nan
-from collections.abc import Sequence
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 
@@ -67,7 +67,7 @@ def load_json_file_legacy(path: PurePath | str) -> dict:
     things that I have changed over the course of the program so
     that all of our saved files can be loaded.
     """
-    with open(path, "r") as rf:
+    with open(path) as rf:
         data = json.load(rf, cls=NumpyDecoder)
     if data["analysis"] == "oepsc":
         if not data.get("find_ct"):
@@ -106,7 +106,7 @@ class JSONLoader(BaseLoader):
         things that I have changed over the course of the program so
         that all of our saved files can be loaded.
         """
-        with open(path, "r") as rf:
+        with open(path) as rf:
             data = json.load(rf, cls=NumpyDecoder)
         if data["analysis"] == "oepsc":
             if not data.get("find_ct"):

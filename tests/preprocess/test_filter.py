@@ -180,6 +180,7 @@ def test_remez_requires_cutoff():
             sine_mix(), FS
         )
 
+
 # ------------------------------------------------------------ Savgol ----
 def test_savgol_smoothing():
     noisy, clean = noisy_sine()

@@ -7,8 +7,8 @@ Covers spline/decimation/polyphase resampling and the
 import numpy as np
 import pytest
 
-from clampsuite.preprocess.resample import BSpline, Decimate, Pchip, Polyphase
 from clampsuite.loader import PulseSegment
+from clampsuite.preprocess.resample import BSpline, Decimate, Pchip, Polyphase
 
 FS = 10000.0
 

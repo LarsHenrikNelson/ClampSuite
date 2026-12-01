@@ -119,7 +119,6 @@ class ScanImageLoader(BaseLoader):
         self, data_string: str, component: str
     ) -> tuple[int, float, float]:
         temp_string = re.findall(f"pulseString_{component}=(.*?)state", data_string)
-        pulse_width = 0.0
         num_pulses = 0
         pulse_start_index = 0.0
         isi = 0.0
@@ -127,8 +126,6 @@ class ScanImageLoader(BaseLoader):
             pulse_string = temp_string[0]
             start_temp = re.findall("delay=(.*?);", pulse_string)
             pulse_start_index = float(start_temp[0])
-            width_temp = re.findall("pulseWidth=(.*?);", pulse_string)
-            pulse_width = float(width_temp[0])
             num_temp = re.findall("numPulses=(.*?);", pulse_string)
             num_pulses = int(num_temp[0])
             isi_temp = re.findall("isi=(.*?);", pulse_string)

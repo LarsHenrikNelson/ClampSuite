@@ -17,7 +17,7 @@ def psc_sexp(
     y = (
         amplitude
         / Aprime
-        * ((1 - (np.exp(-x / rise_tau))) ** risepower * np.exp((-x / decay_tau)))
+        * ((1 - (np.exp(-x / rise_tau))) ** risepower * np.exp(-x / decay_tau))
     )
     return y
 
@@ -56,7 +56,7 @@ def template(
         / Aprime
         * (
             (1 - (np.exp(-t_length / rise_tau))) ** risepower
-            * np.exp((-t_length / decay_tau))
+            * np.exp(-t_length / decay_tau)
         )
     )
     template[int(spacer) :] = y

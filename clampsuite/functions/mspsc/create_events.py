@@ -2,7 +2,6 @@ from typing import Literal, NamedTuple
 
 import numpy as np
 
-from ...loader.acquisition_data import AcquisitionData
 from .event import PostsynapticEvent
 
 

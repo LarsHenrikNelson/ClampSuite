@@ -1,8 +1,7 @@
-import math
 from dataclasses import dataclass
-from scipy import stats, signal
-import numpy as np
 
+import numpy as np
+from scipy import stats
 
 ANALYSIS_VARIABLES = ["width_index", "maximum_index", "maximum_pa", "minimum_pa"]
 

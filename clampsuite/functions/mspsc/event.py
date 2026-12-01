@@ -1,8 +1,6 @@
-from typing import Literal, Union
+from typing import Literal
 
 import numpy as np
-from scipy import optimize
-from scipy.stats import linregress
 
 from ...functions.curve_fit import DExpDecay, SExpDecay, estimate_decay
 from ...functions.general import regress_subset

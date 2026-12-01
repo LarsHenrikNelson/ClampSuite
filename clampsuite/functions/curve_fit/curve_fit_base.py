@@ -3,7 +3,6 @@ from typing import Any, Generic, NamedTuple, TypeVar
 
 import numpy as np
 from scipy.optimize import curve_fit
-from scipy.spatial.distance import correlation
 
 T = TypeVar("T", bound=NamedTuple)
 

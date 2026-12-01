@@ -3,8 +3,6 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-import numpy as np
-
 from .acquisition_data import AcquisitionData
 
 

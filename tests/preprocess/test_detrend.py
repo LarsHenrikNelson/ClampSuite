@@ -1,7 +1,6 @@
 """Detrend preprocessor tests (CHUNK-3), including ``get_baseline`` (BUG-08)."""
 
 import numpy as np
-import pytest
 
 from clampsuite.preprocess.detrend import (
     ExpDecay,

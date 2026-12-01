@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 from ..base import BaseConfig, BaseEpochAnalysis
 from ..registry import register_epoch, register_epoch_config
-from .acq import EvokedPSCAcquisition, EvokedPSCAcquisitionConfig
+from .acq import EvokedPSCAcquisitionConfig
 
 
 @register_epoch_config

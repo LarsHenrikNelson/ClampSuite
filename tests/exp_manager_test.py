@@ -44,7 +44,9 @@ BASELINE_MV = -70.0
 def _segments(pulse_amp: float, seg_type: str = "step") -> list[PulseSegment]:
     return [
         PulseSegment(0.0, PULSE_START_MS, 0.0),
-        PulseSegment(PULSE_START_MS, PULSE_END_MS - PULSE_START_MS, pulse_amp, seg_type),
+        PulseSegment(
+            PULSE_START_MS, PULSE_END_MS - PULSE_START_MS, pulse_amp, seg_type
+        ),
         PulseSegment(PULSE_END_MS, 1000.0 - PULSE_END_MS, 0.0),
     ]
 
@@ -286,6 +288,8 @@ def test_add_analyses_extends_config():
 
 def test_get_all_data_empty_returns_empty_dict():
     assert ExpManager().get_all_data() == {}
+
+
 # ---------------------------------------------------------------------------
 # analyze -> get_all_data end-to-end (synthetic step + ramp sweeps)
 # ---------------------------------------------------------------------------
@@ -352,9 +356,9 @@ def test_analyze_and_get_all_data_chirp():
     assert len(acq_df) == 4
     assert np.isfinite(acq_df["impedance_MOhm"]).all()
     assert (acq_df["q"] > 0).all()
-    assert (
-        (acq_df["frequency_hz"] > 1.0).all() and (acq_df["frequency_hz"] < 500.0).all()
-    )
+    assert (acq_df["frequency_hz"] > 1.0).all() and (
+        acq_df["frequency_hz"] < 500.0
+    ).all()
     assert not df_dict["Frequency"].empty
 
 

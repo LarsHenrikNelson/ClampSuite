@@ -77,7 +77,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C2 | Analysis wiring + registry safety net | C1 | ✅ 2026-12-01 |
 | C3 | Preprocess fixes + tests | C1 | ✅ 2026-12-01 |
 | C4 | ExpManager fixes + test rewrite | C2 | ✅ 2026-12-01 |
-| C5 | Ruff bring-up | C1 | ☐ |
+| C5 | Ruff bring-up | C1 | ✅ 2026-12-01 |
 | C6 | ty bring-up | C5 | ☐ |
 | C7 | CI revamp (uv on Actions) | C5, C6 | ☐ |
 | C8a | Tests: functions/current_clamp | C3 | ☐ |
@@ -193,6 +193,16 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — C5 ✅ (commit pending owner review)
+- pyproject.toml ruff config: `[tool.ruff] target-version = "py310"`, `select = ["E4", "E7", "E9", "F", "I", "UP"]`, `per-file-ignores` `**/__init__.py = ["F401"]`, `extend-exclude` = frozen zones. Note: ruff's `select` *replaces* the default rule set, so the defaults are spelled out explicitly — a bare `select = ["I", "UP"]` would have silently disabled `F401` and made the per-file-ignores swap meaningless.
+- Frozen-zone excludes: `clampsuite/gui/**`, `clampsuite/acq/**`, `clampsuite/final_analysis/**`, `clampsuite/resources.py` **plus `clampsuite/__main__.py`** (in PLAN §2's frozen table but absent from the C5 spec list). The initial pass missed `__main__.py` and autofix removed its side-effectful `from . import resources` (resource/icon registration); change reverted and the file added to `extend-exclude`.
+- 90 autofixes (`ruff check . --fix`): ~57 `F401` unused imports outside `__init__.py` (previously blanket-ignored — this is the bulk of the 92 total), `I001` import sorting in 5 files, `UP007` unions in non-frozen code (none left outside frozen zones after exclusions), `UP015` `open(path, "r")` → `open(path)`, `UP034` extra parens, `UP035` `typing.Callable` → `collections.abc.Callable`. Diff reviewed; all removals verified unused (suite re-run green).
+- 2 manual `F841` dead-assignment removals (behavior-preserving): `functions/current_clamp/spike_threshold.py` (`idx_5` computed but only the emptiness guard on `idx_5_matches` matters) and `loader/scanimage_loader.py::find_stim_pulse_data` (`pulse_width` parsed but never in the return tuple — initializer + parse dropped).
+- `ruff format .`: 17 files reformatted (analysis stubs, functions, `neo_loader`, `exp_manager`, tests). No `docs/**` files changed (checked first), no frozen-zone files touched (verified via `git diff --name-only`).
+- Deltas: gates `uv run ruff check .` → exit 0 ("All checks passed!"); `uv run ruff format --check .` → "99 files already formatted". Offline suite unchanged: **110 passed · 20 deselected · 0 errors · 0 failures**. C3's mypy gate on `preprocess`/`loader` still clean (11 files).
+- Surprises: (a) the `__main__.py` frozen-zone miss above; (b) ruff lints files passed explicitly on the CLI even when excluded (`ruff check clampsuite/__main__.py` reports its `F401`) — the gate is the directory-walk form `ruff check .`, which respects `extend-exclude`; C7's CI job must use the directory form.
+- Follow-ups: none blocking. Commit `refactor/C5: ...` left to owner (per session agreement).
 
 ### 2026-12-01 — PLAN amendment: ty replaces mypy (no chunk executed)
 - Owner request: type checking moves from mypy to Astral's `ty`. The uv-only toolchain stands unchanged (C0 already enforced it; decision-log row kept).

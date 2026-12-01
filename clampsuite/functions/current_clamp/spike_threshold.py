@@ -95,7 +95,6 @@ def piecewise_threshold(
     idx_5_matches = np.where(dv_seg <= val_5)[0]
     if len(idx_5_matches) == 0:
         return float(start)
-    idx_5 = idx_5_matches[-1]
 
     # Locate index boundaries on the upstroke
     idx_10_matches = np.where(dv_seg[:peak_idx] <= val_10)[0]

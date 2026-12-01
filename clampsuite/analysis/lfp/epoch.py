@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 from ..base import BaseConfig, BaseEpochAnalysis
 from ..registry import register_epoch, register_epoch_config
-from .acq import LFPAcquisition, LFPAcquisitionConfig
+from .acq import LFPAcquisitionConfig
 
 
 @register_epoch_config

@@ -60,9 +60,7 @@ class ExpManager:
         """Add epoch analysis config instances to be run by ``analyze``."""
         self.analysis_config.extend(param_type)
 
-    def add_preprocessor(
-        self, preprocessor: Preprocessor | list[Preprocessor]
-    ) -> None:
+    def add_preprocessor(self, preprocessor: Preprocessor | list[Preprocessor]) -> None:
         """Add a preprocessor (or list of preprocessors) to every loaded
         acquisition. The preprocessors are recorded in
         ``preprocessing_params``.

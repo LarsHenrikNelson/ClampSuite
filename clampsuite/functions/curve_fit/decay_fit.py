@@ -1,10 +1,8 @@
 from typing import NamedTuple
 
 import numpy as np
-from scipy import optimize
 
 from .curve_fit_base import CurveFitBase
-from .utilities import _detect_pos_neg
 
 
 class SExpDecayFit(NamedTuple):

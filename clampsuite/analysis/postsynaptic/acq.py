@@ -1,12 +1,9 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Literal, Union
+from typing import Literal
 
 import numpy as np
-import pandas as pd
 
-from ...functions.current_clamp import ThresholdType
-from ...functions.curve_fit import Log, Sigmoid, fit_iv
 from ...functions.mspsc import (
     EventMethods,
     PostsynapticEvent,
@@ -17,7 +14,6 @@ from ...functions.mspsc import (
 )
 from ...functions.template_psc import TemplateParams
 from ...functions.utilities import map_keys
-from ...loader.acquisition_data import AcquisitionData
 from ...preprocess.filter import FIRFilter
 from ..base import BaseAcquisitionAnalysis, BaseAcquisitionConfig
 from ..registry import register_acq_config, register_acquisition

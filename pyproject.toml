@@ -52,8 +52,26 @@ ignore_missing_imports = true
 # list to the full non-frozen surface, so no module stays unchecked.
 follow_imports = "silent"
 
+[tool.ruff]
+target-version = "py310"
+extend-exclude = [
+    # Frozen zones (see PLAN.md §2) — never linted or formatted.
+    "clampsuite/gui/**",
+    "clampsuite/__main__.py",
+    "clampsuite/resources.py",
+    "clampsuite/acq/**",
+    "clampsuite/final_analysis/**",
+]
+
 [tool.ruff.lint]
-ignore = ["F401"]
+# `select` replaces ruff's defaults, so spell the full set out: the default
+# rules (E4/E7/E9/F — F401 stays active repo-wide, relaxed per-file below)
+# plus isort (I) and pyupgrade (UP).
+select = ["E4", "E7", "E9", "F", "I", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Package/module initializers re-export names for the public API.
+"**/__init__.py" = ["F401"]
 
 [dependency-groups]
 dev = [

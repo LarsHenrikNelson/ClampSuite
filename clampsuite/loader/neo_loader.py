@@ -182,7 +182,9 @@ class ABFLoader(BaseLoader):
         acqs = {key: AcquisitionData(**val) for key, val in temp_dict.items()}
         return acqs
 
-    def process_data_files(self, data_files: list[AxonRawIO]) -> dict[int, AcquisitionData]:
+    def process_data_files(
+        self, data_files: list[AxonRawIO]
+    ) -> dict[int, AcquisitionData]:
         output_dict = {}
         for file in data_files:
             self.cycle_count += 1

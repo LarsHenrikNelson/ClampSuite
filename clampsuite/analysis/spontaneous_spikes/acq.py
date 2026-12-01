@@ -1,11 +1,7 @@
-from collections import defaultdict
 from dataclasses import asdict, dataclass
 from typing import Literal
 
 import numpy as np
-from scipy import signal
-
-from clampsuite.types import CurrentClamp
 
 from ...functions.current_clamp import (
     adaptation_index,
@@ -20,7 +16,6 @@ from ...functions.spontaneous_spikes import (
     waveform_features,
 )
 from ...functions.utilities import map_keys
-from ...loader import AcquisitionData
 from ..base import BaseAcquisitionAnalysis, BaseAcquisitionConfig
 from ..registry import register_acq_config, register_acquisition
 

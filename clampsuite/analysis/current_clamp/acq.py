@@ -5,10 +5,7 @@ from typing import Literal
 import numpy as np
 from scipy import signal
 
-from clampsuite.types import CurrentClamp
-
 from ...functions.current_clamp import (
-    SPIKE_PARAMS,
     Spike,
     ThresholdType,
     adaptation_index,
@@ -24,7 +21,6 @@ from ...functions.current_clamp import (
 from ...functions.curve_fit import DExpDecay, SExpDecay
 from ...functions.general import baseline_stability, delta
 from ...functions.utilities import map_keys
-from ...loader import AcquisitionData
 from ..base import BaseAcquisitionAnalysis, BaseAcquisitionConfig
 from ..registry import register_acq_config, register_acquisition
 

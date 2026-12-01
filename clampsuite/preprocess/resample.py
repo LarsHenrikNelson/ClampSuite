@@ -1,11 +1,9 @@
 from dataclasses import dataclass
-from typing import ClassVar, Literal
+from typing import ClassVar
 
 import numpy as np
 from scipy import interpolate, signal
-from scipy.signal import decimate
 
-from ..functions.curve_fit import DExpDecay, SExpDecay
 from .base import Preprocessor, register_preprocessor
 
 
