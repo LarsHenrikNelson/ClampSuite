@@ -1,0 +1,659 @@
+"""functions/current_clamp tests (C8a).
+
+Covers the spike-feature functions against deterministic synthetic traces:
+the ``Spike`` class end-to-end for every threshold method (including
+``allen_institute``), the batch width/AUC/velocity/AHP helpers,
+``dynamic_baseline_start``, the adaptation/SFA family, membrane
+time-constant estimation and ``voltage_sag``.
+
+The batch ``find_all_spk_thresholds`` helper was removed in C8a as dead
+code (zero callers; the analysis tier drives thresholds through
+``Spike``), so the threshold functions are exercised via
+``Spike.analyze`` and direct calls instead.
+
+Trace geometry (fs = 10 kHz, 0.1 ms per sample):
+
+- baseline -70 mV, spikes peaking at +30 mV with a -75 mV AHP;
+- rise: 21 samples (peak-20 .. peak) from -70 to +30 (5 mV/sample);
+- fall: 30 samples (peak+1 .. peak+30) from +30 to -75;
+- recovery: 100 samples back to -70 (tau = 20 ms).
+"""
+
+import numpy as np
+import pytest
+
+from clampsuite.functions.current_clamp import (
+    SPIKE_PARAMS,
+    Spike,
+    adaptation_index,
+    ai_sfa,
+    coefficient_of_variation,
+    divisor_sfa,
+    dynamic_baseline_start,
+    find_all_ahps,
+    find_all_spk_auc,
+    find_all_spk_velocities,
+    find_all_spk_widths,
+    local_sfa,
+    membrane_time_constant_deltav,
+    membrane_time_constant_min,
+    voltage_sag,
+)
+from clampsuite.functions.current_clamp.spike_auc import find_spk_auc
+from clampsuite.functions.current_clamp.spike_threshold import (
+    ThresholdFunctions,
+    ThresholdType,
+    derivative_threshold,
+    legacy,
+    percentage_threshold,
+    piecewise_threshold,
+)
+from clampsuite.functions.current_clamp.spike_velocity import spk_velocity
+from clampsuite.functions.current_clamp.spike_width import find_spk_width
+
+FS = 10000.0
+N_SAMPLES = 6000
+PULSE_START = 1000
+PULSE_END = 5000
+BASELINE_MV = -70.0
+PEAK_MV = 30.0
+AHP_MV = -75.0
+PEAKS = np.array([2000, 3200, 4400])
+RISE_START_OFFSET = 20  # rise begins 20 samples before the peak
+FALL_END_OFFSET = 30  # fall ends 30 samples after the peak
+
+# Threshold results for the first spike of ``spike_trace`` analyzed with
+# ``Spike(v, 1000, 3200, 2000, FS).analyze(method)``. Values were verified
+# against the trace geometry; they are deterministic, not tuned.
+EXPECTED_THRESHOLDS: dict[ThresholdType, tuple[int, float]] = {
+    "third_derivative": (1979, -70.0),
+    "first_derivative": (1979, -70.0),
+    "second_derivative": (1978, -70.0),
+    "max_curvature": (1991, -15.0),
+    "method_vii": (1979, -70.0),
+    # method_ii is a curvature measure (dddv*dv - ddv**2)/dv**3 evaluated
+    # where dv != 0. On a piecewise-linear rise the curvature is 0 along
+    # the whole upstroke, so the argmax lands on the rise's first
+    # zero-curvature sample (1983, 65% up the -70 -> +30 mV rise).
+    "method_ii": (1983, -55.0),
+    "percentage": (1979, -70.0),
+    "piecewise": (1979, -70.0),
+    "allen_institute": (1979, -70.0),
+}
+
+
+# ---------------------------------------------------------------------------
+# Synthetic traces (deterministic, offline)
+# ---------------------------------------------------------------------------
+
+
+def _add_spike(array: np.ndarray, peak_index: int) -> None:
+    """Superimpose a deterministic spike (rise, fall, AHP, recovery)."""
+    array[peak_index - RISE_START_OFFSET : peak_index + 1] = np.linspace(
+        BASELINE_MV, PEAK_MV, RISE_START_OFFSET + 1
+    )
+    array[peak_index + 1 : peak_index + FALL_END_OFFSET + 1] = np.linspace(
+        PEAK_MV, AHP_MV, FALL_END_OFFSET
+    )
+    t = np.arange(1, 101)
+    array[peak_index + FALL_END_OFFSET + 1 : peak_index + FALL_END_OFFSET + 101] = (
+        AHP_MV + (BASELINE_MV - AHP_MV) * (1 - np.exp(-t / 20.0))
+    )
+
+
+def spike_trace() -> np.ndarray:
+    """Three identical spikes on a flat -70 mV baseline."""
+    array = np.full(N_SAMPLES, BASELINE_MV, dtype=float)
+    for peak_index in PEAKS:
+        _add_spike(array, peak_index)
+    return array
+
+
+def small_spike_trace() -> np.ndarray:
+    """One 30 mV spike whose steepest dV/dt (1.5 mV/sample) stays below
+    the 3.0 mV/sample ``allen_institute`` criterion used in the
+    fallback test."""
+    array = np.full(N_SAMPLES, BASELINE_MV, dtype=float)
+    peak_index = 2000
+    array[peak_index - RISE_START_OFFSET : peak_index + 1] = np.linspace(
+        BASELINE_MV, -40.0, RISE_START_OFFSET + 1
+    )
+    array[peak_index + 1 : peak_index + FALL_END_OFFSET + 1] = np.linspace(
+        -40.0, AHP_MV, FALL_END_OFFSET
+    )
+    t = np.arange(1, 101)
+    array[peak_index + FALL_END_OFFSET + 1 : peak_index + FALL_END_OFFSET + 101] = (
+        AHP_MV + (BASELINE_MV - AHP_MV) * (1 - np.exp(-t / 20.0))
+    )
+    return array
+
+
+def hyperpolarizing_trace(tau_ms: float, depth_mv: float) -> np.ndarray:
+    """Exponential hyperpolarizing step response settling at ``-depth_mv``."""
+    array = np.full(N_SAMPLES, BASELINE_MV, dtype=float)
+    t_ms = np.arange(PULSE_END - PULSE_START) / FS * 1000.0
+    array[PULSE_START:PULSE_END] = BASELINE_MV - depth_mv * (1 - np.exp(-t_ms / tau_ms))
+    return array
+
+
+# ---------------------------------------------------------------------------
+# Spike class
+# ---------------------------------------------------------------------------
+
+
+def test_spike_initialization_fills_spike_params_with_nan():
+    spike = Spike(spike_trace(), 1000, 3200, 2000, FS)
+    assert spike["peak_index"] == 2000
+    assert spike["peak_mv"] == PEAK_MV
+    assert spike["start_index"] == 1000
+    assert spike["end_index"] == 3200
+    for key in SPIKE_PARAMS:
+        assert np.isnan(spike[key]), key
+
+
+def test_spike_setitem_unknown_key_raises():
+    spike = Spike(spike_trace(), 1000, 3200, 2000, FS)
+    with pytest.raises(ValueError, match="Index not in Spike."):
+        spike["not_a_key"] = 1
+
+
+def test_spike_prespike_velocity_requires_threshold():
+    spike = Spike(spike_trace(), 1000, 3200, 2000, FS)
+    with pytest.raises(AttributeError, match="threshold must be found"):
+        spike.prespike_velocity()
+
+
+def test_spike_analyze_all_threshold_methods():
+    trace = spike_trace()
+
+    for method, (expected_index, expected_mv) in EXPECTED_THRESHOLDS.items():
+        spike = Spike(trace, 1000, 3200, 2000, FS)
+        spike.analyze(method)
+        data = spike.data()
+
+        assert data["threshold_index"] == expected_index, method
+        assert data["threshold_mv"] == expected_mv, method
+        # The full feature set is populated and finite after analyze().
+        for key in SPIKE_PARAMS:
+            assert np.isfinite(data[key]), (method, key)
+        # Structural invariants independent of the threshold method.
+        assert data["hw_left_index"] < 2000 < data["hw_right_index"], method
+        assert data["fw_left_index"] < 2000 < data["fw_right_index"], method
+        # Half-width level is the midpoint between the method's threshold
+        # and the peak (e.g. 7.5 mV for max_curvature's -15 mV threshold).
+        assert data["hw_mv"] == pytest.approx((data["threshold_mv"] + PEAK_MV) / 2), (
+            method
+        )
+        # Full width is measured at the method's threshold level itself.
+        assert data["fw_mv"] == data["threshold_mv"], method
+        assert data["ahp_index"] == 2030, method
+        assert data["ahp_mv"] == AHP_MV, method
+        assert data["min_velocity_index"] > 2000, method
+        assert data["min_velocity_mv/ms"] < 0, method
+        assert data["max_velocity_mv/ms"] == pytest.approx(50.0), method
+
+
+def test_threshold_functions_cover_threshold_type():
+    """Every advertised method resolves in the function registry."""
+    for method in ThresholdType.__args__:
+        assert method in ThresholdFunctions, method
+
+
+def test_spike_threshold_falls_back_to_first_derivative():
+    """The IndexError fallback keeps small spikes analyzable.
+
+    ``derivative_threshold`` raises when no dV/dt sample exceeds the
+    caller's criterion; ``find_threshold`` then retries with
+    ``first_derivative``.
+    """
+    spike = Spike(small_spike_trace(), 1000, 3200, 2000, FS)
+    spike.analyze("allen_institute", threshold_value=3.0)
+
+    assert spike["threshold_index"] == 1979
+    assert spike["threshold_mv"] == BASELINE_MV
+    for key in SPIKE_PARAMS:
+        assert np.isfinite(spike[key]), key
+
+
+def test_spike_allen_institute_threshold_value_is_honored():
+    """``derivative_threshold`` receives the caller's dV/dt criterion via
+    the ``threshold_value`` keyword (fixed in the C8a follow-up; the
+    parameter used to be named ``threshold``, so the value was silently
+    swallowed by ``**kwargs``). The analysis tier passes 5% of the mean
+    maximum velocity here."""
+    trace = spike_trace()
+
+    # Default (0.0): dV/dt first turns positive at the rise onset.
+    default = Spike(trace, 1000, 3200, 2000, FS)
+    default.analyze("allen_institute")
+    assert default["threshold_index"] == 1979
+
+    # 3.0 mV/sample is first exceeded one sample into the rise.
+    lowered = Spike(trace, 1000, 3200, 2000, FS)
+    lowered.analyze("allen_institute", threshold_value=3.0)
+    assert lowered["threshold_index"] == 1980
+
+    # A criterion no sample can meet raises IndexError and falls back
+    # to first_derivative.
+    impossible = Spike(trace, 1000, 3200, 2000, FS)
+    impossible.analyze("allen_institute", threshold_value=6.0)
+    assert impossible["threshold_index"] == 1979
+
+
+def test_spike_piecewise_threshold_at_window_start():
+    """A window that starts mid-rise has no sub-5% dV/dt samples, so
+    ``piecewise_threshold`` degenerates to the window start; the empty
+    prespike window then sends ``prespike_velocity`` down its ValueError
+    branch and records NaN."""
+    trace = spike_trace()
+    spike = Spike(trace, 1990, 3200, 2000, FS)  # starts 10 samples into the rise
+    spike.analyze("piecewise")
+
+    assert spike["threshold_index"] == 1990
+    assert spike["threshold_mv"] == pytest.approx(-20.0)
+    assert np.isnan(spike["prespike_velocity_mV/ms"])
+
+
+def test_spike_event_window():
+    trace = spike_trace()
+
+    # Without a threshold the event window spans start_index..end_index.
+    spike = Spike(trace, 1000, 3200, 2000, FS)
+    x, y = spike.event()
+    assert np.allclose(x, np.arange(1000, 3200) / (FS / 1000))
+    assert np.allclose(y, trace[1000:3200])
+
+    # With a threshold the window starts 2 ms (20 samples at 10 kHz)
+    # before the threshold, but never before start_index.
+    spike.find_threshold("third_derivative")
+    x, y = spike.event()
+    assert x[0] == pytest.approx((1979 - 20) / (FS / 1000))
+    assert len(x) == len(y) == 3200 - (1979 - 20)
+
+
+def test_spike_set_end_index_shrinks_ahp_window():
+    trace = spike_trace()
+    spike = Spike(trace, 1000, 3200, 2000, FS)
+    spike.analyze("third_derivative")
+
+    # The AHP trough lies at peak+30 = 2030; ending the window at 2010
+    # must move the AHP to the new window minimum.
+    spike.set_end_index(2010)
+    spike.find_ahp()
+    assert spike["ahp_index"] == np.argmin(trace[2000:2010]) + 2000
+    assert spike["ahp_mv"] == trace[spike["ahp_index"]]
+
+
+def test_spike_acceleration():
+    trace = spike_trace()
+    spike = Spike(trace, 1000, 3200, 2000, FS)
+    spike.analyze("third_derivative")
+
+    # Peak acceleration sits on the upstroke, before the spike peak.
+    assert 1980 <= spike["acceleration_index"] < 2000
+    assert spike["acceleration_mV/ms2"] > 0
+
+
+# ---------------------------------------------------------------------------
+# Threshold function units (branches Spike cannot reach)
+# ---------------------------------------------------------------------------
+
+
+def _derivatives(dv: np.ndarray) -> dict[str, np.ndarray]:
+    zeros = np.zeros_like(dv)
+    return {"v": zeros, "dv": dv, "ddv": zeros, "dddv": zeros}
+
+
+def test_derivative_threshold_crosses_criterion():
+    dv = np.array([0.0, 1.0, 2.0, 6.0, 7.0])
+    # First dV/dt above the criterion is index 3; the function reports
+    # the sample before it.
+    assert derivative_threshold(_derivatives(dv), 0, len(dv), 5.0) == 2
+
+
+def test_percentage_threshold_is_relative_to_window():
+    dv = np.array([1.0, 2.0, 10.0, 3.0])
+    # 5% of the in-window maximum (0.5) is first exceeded at index 0;
+    # the function reports the sample before it, window-relative (no
+    # +start correction).
+    assert percentage_threshold(_derivatives(dv), 0, len(dv)) == -1
+
+
+def test_piecewise_threshold_returns_peak_when_upstroke_missing():
+    # Sub-5% dV/dt exists (post-peak fall) but the pre-peak segment never
+    # drops below 10% -> degenerate to the in-window peak index.
+    dv = np.array([100.0, 5.0, 4.0, 3.0])
+    assert piecewise_threshold(_derivatives(dv), 0, len(dv)) == 0.0
+
+
+def test_piecewise_threshold_degenerate_baseline_fit():
+    # Only one sample below the 10% gate -> the baseline fit is
+    # degenerate and the threshold is the last gated sample.
+    dv = np.concatenate([[1.0], np.arange(20.0, 101.0)])
+    assert piecewise_threshold(_derivatives(dv), 0, len(dv)) == 0.0
+
+
+def test_legacy_threshold_uses_the_acceleration_gate():
+    """``legacy`` locates the first sample before the velocity peak
+    (found by ``find_peaks`` with a height gate of 6) where the
+    acceleration drops below 0.3. The ``finally: peak = np.nan`` debug
+    leftover that discarded this result was removed in the C8a
+    follow-up."""
+    dv = np.array([5.0, 9.0, 13.0, 13.05, 13.4, 13.45, 4.0])
+    assert legacy(_derivatives(dv), 0, len(dv)) == 3
+
+
+def test_legacy_threshold_falls_back_to_voltage_minimum():
+    # No acceleration sample below the 0.3 gate before the velocity
+    # peak -> the most negative voltage before it.
+    dv = np.array([1.0, 4.0, 9.0, 4.0, 1.0])
+    assert legacy(_derivatives(dv), 0, len(dv)) == 0
+
+
+def test_legacy_threshold_without_dvdt_peak_raises():
+    # No dV/dt peak above the height gate -> IndexError, which
+    # Spike.find_threshold translates into its first_derivative
+    # fallback.
+    dv = np.array([0.0, 1.0, 2.0, 1.0, 0.0])
+    with pytest.raises(IndexError):
+        legacy(_derivatives(dv), 0, len(dv))
+
+
+def test_spike_legacy_uses_the_fallback_on_flat_baselines():
+    # The standard trace's steepest dV/dt (5 mV/sample) never reaches
+    # legacy's height gate of 6, so Spike falls back to
+    # first_derivative.
+    spike = Spike(spike_trace(), 1000, 3200, 2000, FS)
+    spike.analyze("legacy")
+
+    assert spike["threshold_index"] == 1979
+    assert spike["threshold_mv"] == BASELINE_MV
+
+
+# ---------------------------------------------------------------------------
+# Widths
+# ---------------------------------------------------------------------------
+
+
+def test_find_spk_width_levels_and_order():
+    trace = spike_trace()
+    threshold_index = 1979
+    hw_left, hw_right, hw_mv, fw_left, fw_right, fw_mv = find_spk_width(
+        trace, threshold_index, 3200
+    )
+
+    # Half-width is measured from threshold to peak midpoint; full width
+    # at the threshold level itself.
+    assert hw_mv == pytest.approx((PEAK_MV + BASELINE_MV) / 2)
+    assert fw_mv == BASELINE_MV
+    assert threshold_index < hw_left < 2000 < hw_right < 2030
+    assert threshold_index < fw_left < hw_left and fw_right > hw_right
+    assert hw_right - hw_left == pytest.approx(24.8, abs=0.5)
+    assert fw_right - fw_left == pytest.approx(48.7, abs=0.5)
+
+
+def test_find_all_spk_widths_matches_single_spike_values():
+    trace = spike_trace()
+    thresholds = np.array([1978, 3178, 4378])
+    widths = find_all_spk_widths(trace, thresholds, PULSE_END)
+
+    assert sorted(widths) == sorted(
+        [
+            "hw_left_index",
+            "hw_right_index",
+            "hw_mv",
+            "fw_left_index",
+            "fw_right_index",
+            "fw_mv",
+        ]
+    )
+    for key in ("hw_left_index", "hw_right_index", "fw_left_index", "fw_right_index"):
+        assert np.all(np.diff(widths[key]) > 0), key
+    assert np.allclose(widths["hw_mv"], (PEAK_MV + BASELINE_MV) / 2)
+    assert np.allclose(widths["fw_mv"], BASELINE_MV)
+    # Identical spikes -> identical widths. The 10x interpolation grid
+    # quantizes positions to 0.1 samples, hence the tolerance.
+    assert np.allclose(np.diff(widths["hw_right_index"]), 1200.0, atol=0.1)
+    assert np.allclose(np.diff(widths["fw_right_index"]), 1200.0, atol=0.1)
+
+
+# ---------------------------------------------------------------------------
+# AUC
+# ---------------------------------------------------------------------------
+
+
+def test_find_spk_auc_positive_and_partitioned():
+    trace = spike_trace()
+    auc, auc_left, auc_right = find_spk_auc(trace, 1979, 3200)
+
+    assert auc > 0 and auc_left > 0 and auc_right > 0
+    # Total area is partitioned at the interpolated peak.
+    assert auc == pytest.approx(auc_left + auc_right, rel=1e-3)
+
+
+def test_find_all_spk_auc_matches_single_spike_values():
+    trace = spike_trace()
+    thresholds = np.array([1978, 3178, 4378])
+    auc = find_all_spk_auc(trace, thresholds, PULSE_END)
+
+    assert sorted(auc) == ["auc", "auc_left", "auc_right"]
+    assert np.all(auc["auc"] > 0)
+    assert np.allclose(auc["auc"], auc["auc_left"] + auc["auc_right"], rtol=1e-3)
+    # Identical spikes -> identical areas.
+    assert np.allclose(np.diff(auc["auc"]), 0.0, atol=5.0)
+
+
+# ---------------------------------------------------------------------------
+# Velocities
+# ---------------------------------------------------------------------------
+
+
+def test_spk_velocity_extrema():
+    trace = spike_trace()
+    dv = np.gradient(trace)
+    min_pos, min_val, max_pos, max_val = spk_velocity(dv, 1979, 3200, FS)
+
+    # Rise slope is 5 mV/sample -> 50 mV/ms; fall slope -105/29 mV/sample.
+    assert max_val == pytest.approx(50.0)
+    assert 1980 <= max_pos <= 2000
+    assert min_val == pytest.approx(-105 / 29 * (FS / 1000), rel=1e-2)
+    assert 2000 < min_pos < 2030
+
+
+def test_find_all_spk_velocities_matches_single_spike_values():
+    trace = spike_trace()
+    thresholds = np.array([1978, 3178, 4378])
+    velocities = find_all_spk_velocities(trace, thresholds, PULSE_END, FS)
+
+    assert sorted(velocities) == sorted(
+        [
+            "min_velocity_index",
+            "min_velocity_mv/ms",
+            "max_velocity_index",
+            "max_velocity_mv/ms",
+        ]
+    )
+    # Index keys are integer arrays, the mV/ms keys float (the dtype
+    # switch keyed on "pos", which never matched the *_index key names;
+    # fixed in the C8a follow-up).
+    for key in ("min_velocity_index", "max_velocity_index"):
+        assert np.issubdtype(velocities[key].dtype, np.integer), key
+    for key in ("min_velocity_mv/ms", "max_velocity_mv/ms"):
+        assert np.issubdtype(velocities[key].dtype, np.floating), key
+    assert np.allclose(velocities["max_velocity_mv/ms"], 50.0)
+    assert np.all(velocities["min_velocity_mv/ms"] < 0)
+    assert np.all(velocities["min_velocity_index"] > PEAKS)
+    assert np.all(velocities["max_velocity_index"] < PEAKS)
+
+
+# ---------------------------------------------------------------------------
+# AHPs
+# ---------------------------------------------------------------------------
+
+
+def test_find_all_ahps_locates_the_trough():
+    trace = spike_trace()
+    ahp = find_all_ahps(trace, PEAKS, PULSE_END)
+
+    assert sorted(ahp) == ["ahp_index", "ahp_mv"]
+    assert np.all(ahp["ahp_index"] == PEAKS + FALL_END_OFFSET)
+    assert np.allclose(ahp["ahp_mv"], AHP_MV)
+
+
+# ---------------------------------------------------------------------------
+# dynamic_baseline_start
+# ---------------------------------------------------------------------------
+
+
+def test_dynamic_baseline_start_after_repolarization():
+    """ISI = repolarization -> recovery -> charging -> rise: the baseline
+    window starts right after the last negative dV/dt sample (end of the
+    repolarization)."""
+    v = np.full(3200, BASELINE_MV)
+    v[1000:1031] = np.linspace(PEAK_MV, AHP_MV, 31)  # repolarization
+    t = np.arange(1, 101)
+    v[1031:1131] = AHP_MV + (BASELINE_MV - AHP_MV) * (1 - np.exp(-t / 20.0))
+    v[1131:2980] = np.linspace(BASELINE_MV, -60.0, 1849)  # charging
+    v[2980:3001] = np.linspace(-60.0, PEAK_MV, 21)  # rise
+
+    assert dynamic_baseline_start(v, 0, 3000) == 1031
+    assert dynamic_baseline_start(v, 1000, 3000) == 1031
+
+
+def test_dynamic_baseline_start_flat_isi_reaches_the_rise():
+    """With a flat (dV/dt == 0) baseline the last non-positive sample is
+    the one before the rise, so the window starts at the rise onset."""
+    v = np.full(3200, BASELINE_MV)
+    v[1000:1031] = np.linspace(PEAK_MV, AHP_MV, 31)
+    t = np.arange(1, 101)
+    v[1031:1131] = AHP_MV + (BASELINE_MV - AHP_MV) * (1 - np.exp(-t / 20.0))
+    v[2980:3001] = np.linspace(BASELINE_MV, PEAK_MV, 21)
+
+    assert dynamic_baseline_start(v, 0, 3000) == 2980
+
+
+def test_dynamic_baseline_start_fallback_for_monotonic_isi():
+    """No non-positive dV/dt anywhere -> fall back to the last third of
+    the ISI."""
+    v = np.linspace(BASELINE_MV, -60.0, 3000)
+    assert dynamic_baseline_start(v, 0, 3000) == 3000 - int(3000 * 0.33)
+
+
+def test_dynamic_baseline_start_window_offset_invariant():
+    """The result must not depend on where the caller's window starts.
+    (The gradient used to be sliced a second time, which hid the early
+    ISI for any ``start_index > 0`` — fixed in the C8a follow-up; the
+    analysis tier always calls with ``start_index > 0``.)"""
+    v = np.full(3200, BASELINE_MV)
+    v[1000:1031] = np.linspace(PEAK_MV, AHP_MV, 31)
+    t = np.arange(1, 101)
+    v[1031:1131] = AHP_MV + (BASELINE_MV - AHP_MV) * (1 - np.exp(-t / 20.0))
+    v[2980:3001] = np.linspace(BASELINE_MV, PEAK_MV, 21)
+
+    assert dynamic_baseline_start(v, 0, 3000) == 2980
+    assert dynamic_baseline_start(v, 1000, 3000) == 2980
+
+
+# ---------------------------------------------------------------------------
+# Adaptation / SFA family
+# ---------------------------------------------------------------------------
+
+
+def test_local_sfa_short_train_is_nan():
+    assert np.isnan(local_sfa(np.array([0.1, 0.2])))
+    assert np.isnan(local_sfa(np.array([])))
+
+
+def test_local_sfa_zero_divisor_is_nan():
+    # Identical event times -> every (isi_cut + isi_shift) is zero.
+    assert np.isnan(local_sfa(np.array([0.1, 0.1, 0.1, 0.1])))
+
+
+def test_local_sfa_value():
+    event_times = np.array([0.2, 0.3, 0.5, 0.8])
+    iei = np.diff(event_times)
+    isi_cut, isi_shift = iei[:-1], iei[1:]
+    expected = np.sum(
+        (3 * (isi_cut - isi_shift) ** 2) / (isi_cut + isi_shift) ** 2
+    ) / len(isi_cut)
+    assert local_sfa(event_times) == pytest.approx(expected)
+
+
+def test_divisor_sfa():
+    assert divisor_sfa(np.array([0.2, 0.3, 0.5, 0.8])) == pytest.approx(0.1 / 0.3)
+    assert np.isnan(divisor_sfa(np.array([0.2, 0.3])))
+    assert np.isnan(divisor_sfa(np.array([])))
+
+
+def test_ai_sfa_short_train_is_nan():
+    assert np.isnan(ai_sfa(np.array([0.1, 0.2])))
+
+
+def test_ai_sfa_zero_iei_train_is_nan():
+    assert np.isnan(ai_sfa(np.array([0.1, 0.1, 0.1, 0.1])))
+
+
+def test_ai_sfa_value():
+    event_times = np.array([0.2, 0.3, 0.5, 0.8])
+    iei = np.diff(event_times)
+    norm_diffs = (iei[1:] - iei[:-1]) / (iei[1:] + iei[:-1])
+    assert ai_sfa(event_times) == pytest.approx(np.nanmean(norm_diffs))
+
+
+def test_adaptation_index():
+    assert adaptation_index(np.array([0.1, 0.2, 0.4])) == pytest.approx(0.5)
+    assert np.isnan(adaptation_index(np.array([0.1, 0.2])))
+    assert np.isnan(adaptation_index(np.array([])))
+
+
+def test_coefficient_of_variation():
+    event_times = np.array([0.2, 0.3, 0.5, 0.8])
+    iei = np.diff(event_times)
+    expected = np.std(iei) / np.mean(iei)
+    assert coefficient_of_variation(event_times) == pytest.approx(expected)
+    assert np.isnan(coefficient_of_variation(np.array([0.1, 0.2])))
+
+
+# ---------------------------------------------------------------------------
+# Membrane time constant
+# ---------------------------------------------------------------------------
+
+
+def test_membrane_time_constant_crossings():
+    """tau is the first sample where the deflection exceeds 1 - 1/e of
+    its final depth, returned as an absolute array index. With
+    tau = 15.05 ms at 10 kHz the 63.2% level is crossed between the
+    15.0 ms and 15.1 ms samples -> 151 samples after pulse start. (The
+    functions used to return the window-relative offset; fixed in the
+    C8a follow-up so the analysis tier's ``*index*`` keys convert to
+    absolute ms correctly.)"""
+    trace = hyperpolarizing_trace(tau_ms=15.05, depth_mv=10.0)
+
+    assert membrane_time_constant_min(trace, PULSE_START) == PULSE_START + 151
+    assert membrane_time_constant_deltav(trace, -10.0, PULSE_START) == PULSE_START + 151
+
+
+def test_membrane_time_constant_scales_with_tau():
+    trace = hyperpolarizing_trace(tau_ms=35.05, depth_mv=10.0)
+
+    assert membrane_time_constant_min(trace, PULSE_START) == PULSE_START + 351
+
+
+# ---------------------------------------------------------------------------
+# voltage_sag
+# ---------------------------------------------------------------------------
+
+
+def test_voltage_sag_finds_peak_deflection():
+    """Sag response: -8 mV steady state plus a -4 mV transient that
+    decays with tau = 50 ms; the most negative sample is the first pulse
+    sample."""
+    array = np.full(N_SAMPLES, BASELINE_MV, dtype=float)
+    t_ms = np.arange(PULSE_END - PULSE_START) / FS * 1000.0
+    array[PULSE_START:PULSE_END] = BASELINE_MV - 8.0 - 4.0 * np.exp(-t_ms / 50.0)
+
+    sag = voltage_sag(array, PULSE_START, PULSE_END)
+
+    assert sorted(sag) == ["peak_deflection_mv", "sag_index"]
+    assert sag["sag_index"] == PULSE_START
+    assert sag["peak_deflection_mv"] == pytest.approx(-12.0)

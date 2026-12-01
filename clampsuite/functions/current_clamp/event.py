@@ -55,8 +55,6 @@ class Spike:
             threshold_index = ThresholdFunctions["first_derivative"](
                 derivatives, 0, peak_index - self["start_index"], fs=self.fs
             )
-        except IndexError:
-            threshold_index = self["start_index"]
         threshold_index += self["start_index"]
         threshold_index = round(threshold_index, ndigits=None)
         self["threshold_index"] = threshold_index

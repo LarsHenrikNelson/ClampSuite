@@ -38,8 +38,12 @@ def method_ii(derivatives: dict[str, np.ndarray], start: int, end: int, **kwargs
     dddv = derivatives["dddv"][start:end]
     ddv = derivatives["ddv"][start:end]
     dv = derivatives["dv"][start:end]
-    temp = (dddv * dv - ddv**2) / (np.ma.array(dv**3, mask=dv != 0))
-    peak = temp.data.argmax() + start
+    # Mask the 0/0 samples (dv == 0) so the argmax only sees valid
+    # curvature values. The previous mask was inverted (dv != 0), which
+    # hid the valid samples and left NaN in .data at the first flat
+    # sample, where .data.argmax() then degenerated to.
+    temp = (dddv * dv - ddv**2) / (np.ma.array(dv**3, mask=dv == 0))
+    peak = temp.argmax() + start
     return peak
 
 
@@ -139,9 +143,12 @@ def legacy(derivatives: dict[str, np.ndarray], start: int, end: int, **kwargs):
     try:
         peak = (np.argwhere(np.gradient(dv[: peak_dv[0]]) < (0.3))[0] + start)[-1]
     except IndexError:
+        # No sample below the 0.3 acceleration gate before the velocity
+        # peak: fall back to the most negative voltage before it. With
+        # no dV/dt peak above the height gate at all, peak_dv[0] raises
+        # IndexError here again, which Spike.find_threshold translates
+        # into its first_derivative fallback.
         peak = np.argmin(dv[: peak_dv[0]]) + start
-    finally:
-        peak = np.nan
     return peak
 
 
@@ -149,11 +156,11 @@ def derivative_threshold(
     derivatives: dict[str, np.ndarray],
     start: int,
     end: int,
-    threshold: float = 5.0,
+    threshold_value: float = 5.0,
     **kwargs,
 ):
     dv = derivatives["dv"][start:end]
-    peak = np.argwhere(dv > threshold)[0][0] + start - 1
+    peak = np.argwhere(dv > threshold_value)[0][0] + start - 1
     return peak
 
 
@@ -191,48 +198,5 @@ ThresholdType: TypeAlias = Literal[
     "legacy",
     "allen_institute",
     "percentage",
+    "piecewise",
 ]
-
-
-def find_all_spk_thresholds(
-    voltages: np.ndarray,
-    peaks: np.ndarray,
-    pulse_start: int = 0,
-    threshold_method: ThresholdType = "third_derivative",
-):
-    output = np.zeros(len(peaks), dtype=int)
-    dv = np.gradient(voltages)
-    ddv = np.gradient(dv)
-    dddv = np.gradient(ddv)
-    derivatives = {"v": voltages, "dv": dv, "ddv": ddv, "dddv": dddv}
-    if threshold_method == "allen_institute":
-        threshold: list[float] = []
-        for index, peak in enumerate(peaks):
-            if index == 0:
-                threshold.append(np.max(dv[pulse_start:peak]))
-            else:
-                threshold.append(np.max(dv[peaks[index - 1], peak]))
-            threshold_value = float(np.mean(threshold))
-    thresh_func = ThresholdFunctions[threshold_method]
-    for index in range(len(peaks)):
-        end_index = peaks[index]
-        if index > 0:
-            start_index = (
-                voltages[peaks[index - 1] : peaks[index]].argmin() + peaks[index - 1]
-            )
-        else:
-            start_index = int((peaks[index] - pulse_start) * 0.1) + pulse_start
-        try:
-            if threshold_method == "allen_institute":
-                output[index] = derivative_threshold(
-                    derivatives, start_index, end_index, threshold_value
-                )
-            else:
-                output[index] = thresh_func(derivatives, start_index, end_index)
-        except IndexError:
-            output[index] = ThresholdFunctions["first_derivative"](
-                derivatives, start_index, end_index
-            )
-        except IndexError:
-            output[index] = start_index
-    return {"threshold_index": output, "threshold_mv": voltages[output]}
