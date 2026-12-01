@@ -31,13 +31,6 @@ plotting = [
 data = [
     "h5py"
 ]
-testing = [
-    "pytest>=6.0",
-    "pytest-cov",
-    "ruff",
-    "mypy",
-    "tox"
-]
 
 [project.urls]
 Homepage = "https://github.com/LarsHenrikNelson/ClampSuite"
@@ -63,10 +56,22 @@ ignore = ["F401"]
 [dependency-groups]
 dev = [
     "ruff>=0.14.9",
+    "pytest>=6.0",
+    "pytest-cov",
+    "mypy",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
     'network: test downloads data from the GIN server (deselect with -m "not network")',
+]
+
+[tool.coverage.run]
+source = ["clampsuite"]
+omit = [
+    "clampsuite/gui/**",
+    "clampsuite/acq/**",
+    "clampsuite/final_analysis/**",
+    "clampsuite/resources.py",
 ]

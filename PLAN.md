@@ -70,7 +70,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 
 | ID | Chunk | Depends on | Status |
 |---|---|---|---|
-| C0 | uv toolchain consolidation | — | ☐ |
+| C0 | uv toolchain consolidation | — | ✅ 2026-12-01 |
 | C1 | Clear dead tests → green baseline | C0 | ☐ |
 | C2 | Analysis wiring + registry safety net | C1 | ☐ |
 | C3 | Preprocess fixes + tests | C1 | ☐ |
@@ -184,10 +184,21 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 | BUG-11 | dep specs | `requirements.txt` missing `neo`/`KDEpy`; `env.yml` PyQt5-era; `requirements_dev.txt` black/tox unconfigured; 5 overlapping env definitions | C0 |
 | BUG-12 | `script_example.py` (root) | Demonstrates old ExpManager API (`create_exp`, `analyze_exp`...) | C10 |
 | BUG-13 | branches | `develop` 95 ahead of main but 190 behind dev_ref; `dev_alt` stale | C10 |
+| BUG-14 | `analysis/current_clamp/acq.py` | Unused import of `fontTools.misc.bezierTools.curveCurveIntersections`; package only imported by luck via matplotlib's transitive fontTools. Import removed; no dep added | C0 |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — C0 ✅ (commit pending owner review)
+- pyproject.toml: dev deps consolidated in `[dependency-groups] dev` (ruff>=0.14.9, pytest>=6.0, pytest-cov, mypy); dropped `[project.optional-dependencies].testing` and `tox`. `plotting`/`data` extras kept.
+- Added `[tool.coverage.run]`: source `clampsuite`, omit `clampsuite/gui/**`, `clampsuite/acq/**`, `clampsuite/final_analysis/**`, `clampsuite/resources.py` (verified: no frozen-zone rows in coverage report).
+- Deleted stale specs: `requirements.txt`, `requirements_dev.txt`, `env.yml`, `dev_env.yml` (MANIFEST.in and `.readthedocs.yaml` unaffected; `docs/requirements.txt` untouched — docs out of scope). `dev_env.yml` was untracked (gitignored); `.coverage`/`.coverage.*` added to `.gitignore`.
+- `uv lock` resolves on 3.14.1 with numpy `<2.4` (numpy 2.3.5 has cp314 wheels); no marker needed. Lock: 47 packages, tox + transitive deps dropped. `uv sync --group dev` ok; `uv run python -c "import clampsuite"` ok.
+- Offline suite (`pytest -m "not network" --continue-on-collection-errors`): **1 failed, 11 passed, 44 deselected, 6 collection errors** — matches recorded baseline exactly. (Plain run interrupts at the 6 collection errors; use the flag to see the full baseline shape.)
+- Surprise (→ BUG-14): uv's exact sync removed matplotlib/fontTools and `import clampsuite` then failed on an *unused* `fontTools` import in `analysis/current_clamp/acq.py`; removed the import instead of adding a dep.
+- Known consequence: `.github/workflows/{develop,main}.yml` still do `pip install -e ".[testing]"` → stale CI will break until C7 (already planned; those workflows test stale branches only).
+- Follow-ups: none blocking. Commit `chore/C0: ...` left to owner (per session agreement).
 
 ### 2026-11-30 — PLAN created
 - Full audit performed; baselines recorded; chunks C0–C10 agreed; decisions logged.

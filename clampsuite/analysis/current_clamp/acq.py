@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from fontTools.misc.bezierTools import curveCurveIntersections
 from scipy import signal
 
 from clampsuite.types import CurrentClamp
