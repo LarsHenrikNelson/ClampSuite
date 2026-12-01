@@ -25,13 +25,13 @@ from .acq import PostSynapticAcquisition, PostSynapticAcquisitionConfig
 class PostSynapticConfig(BaseConfig):
     """Configuration for postsynaptic epoch and acquisition analysis.
 
-    Serves as the single source of truth for postynaptic analysis
+    Serves as the single source of truth for postsynaptic analysis
     parameters. Instances are immutable and can be used for GUI
     generation and passed through ``ExpManager``.
 
     Attributes:
         acquisition_config: Parameters controlling per-acquisition
-            spike detection and feature extraction.
+            event detection and feature extraction.
         curve_fit_decay (0, 1, 2, optional): Exponential curve fit type to use for
         fitting PSC decays.
     """
@@ -76,12 +76,12 @@ class PostSynapticEpoch(BaseEpochAnalysis):
     def load_acquisitions(
         self, epoch_id: int, acquisitions: dict[int, AcquisitionData]
     ):
-        """Loads the acquisitions and creates ``PostSynapticAcquistion`` instances.
+        """Loads the acquisitions and creates ``PostSynapticAcquisition`` instances.
 
         Args:
             epoch_id (int): Epoch that the acquisitions belong to.
             acquisitions (dict[int, AcquisitionData]): Acquisitions used for the
-            current clamp analysis.
+            postsynaptic analysis.
         """
         self.epoch_id = epoch_id
         for key, value in acquisitions.items():

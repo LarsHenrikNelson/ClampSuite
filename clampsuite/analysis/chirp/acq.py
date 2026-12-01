@@ -16,7 +16,7 @@ from ..registry import register_acq_config, register_acquisition
 @register_acq_config
 @dataclass(frozen=True)
 class ChirpAcquisitionConfig(BaseAcquisitionConfig):
-    """Configuration class for current clamp acquisition analysis.
+    """Configuration class for chirp acquisition analysis.
 
     Attributes:
         chirp: The chirp used for the stimulus. Can be a numpy array, Path or str. Path

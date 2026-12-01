@@ -3,8 +3,6 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from ...functions.current_clamp import ThresholdType
-from ...functions.curve_fit import Log, Sigmoid, fit_iv
 from ...functions.utilities import map_keys
 from ...loader.acquisition_data import AcquisitionData
 from ..base import BaseConfig, BaseEpochAnalysis
@@ -15,21 +13,15 @@ from .acq import ChirpAcquisition, ChirpAcquisitionConfig
 @register_epoch_config
 @dataclass(frozen=True)
 class ChirpConfig(BaseConfig):
-    """Configuration for current clamp epoch and acquisition analysis.
+    """Configuration for chirp epoch and acquisition analysis.
 
-    Serves as the single source of truth for current clamp analysis
+    Serves as the single source of truth for chirp analysis
     parameters. Instances are immutable and can be used for GUI
     generation and passed through ``ExpManager``.
 
     Attributes:
         acquisition_config: Parameters controlling per-acquisition
-            spike detection and feature extraction.
-        iv_start: Start time (s) of the window used to fit the I-V
-            curve. If ``None``, the fit uses the full trace.
-        iv_end: End time (s) of the window used to fit the I-V curve.
-            If ``None``, the fit uses the full trace.
-        rectify: Whether to fit the I-V curve as a rectifying
-            (piecewise) relationship rather than a single line.
+            chirp analysis.
     """
 
     # Acquisition-level parameters
@@ -42,13 +34,13 @@ class ChirpConfig(BaseConfig):
 
 @register_epoch
 @dataclass
-class CurrentClampEpoch(BaseEpochAnalysis[ChirpConfig]):
-    """Aggregates current clamp acquisitions into epoch-level features.
+class ChirpEpoch(BaseEpochAnalysis[ChirpConfig]):
+    """Aggregates chirp acquisitions into epoch-level features.
 
-    A ``CurrentClampEpoch`` represents one current-clamp stimulation
-    protocol (e.g. a family of current-step sweeps) and computes
+    A ``ChirpEpoch`` represents one chirp stimulation
+    protocol (e.g. a family of chirp sweeps) and computes
     summary statistics across all acquisitions in that protocol,
-    including rheobase, sag, f-I curve fits, and I-V curve fits.
+    including frequency response and impedance.
 
     Attributes:
         config: Configuration for acquisition- and epoch-level
@@ -69,12 +61,12 @@ class CurrentClampEpoch(BaseEpochAnalysis[ChirpConfig]):
     def load_acquisitions(
         self, epoch_id: int, acquisitions: dict[int, AcquisitionData]
     ):
-        """Loads the acquisitions and creates ``CurrentClampAcquistion`` instances.
+        """Loads the acquisitions and creates ``ChirpAcquisition`` instances.
 
         Args:
             epoch_id (int): Epoch that the acquisitions belong to.
             acquisitions (dict[int, AcquisitionData]): Acquisitions used for the
-            current clamp analysis.
+            chirp analysis.
         """
         self.epoch_id = epoch_id
         for key, value in acquisitions.items():

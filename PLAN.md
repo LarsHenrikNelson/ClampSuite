@@ -72,7 +72,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 |---|---|---|---|
 | C0 | uv toolchain consolidation | — | ✅ 2026-12-01 |
 | C1 | Clear dead tests → green baseline | C0 | ✅ 2026-12-01 |
-| C2 | Analysis wiring + registry safety net | C1 | ☐ |
+| C2 | Analysis wiring + registry safety net | C1 | ✅ 2026-12-01 |
 | C3 | Preprocess fixes + tests | C1 | ☐ |
 | C4 | ExpManager fixes + test rewrite | C2 | ☐ |
 | C5 | Ruff bring-up | C1 | ☐ |
@@ -189,6 +189,15 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — C2 ✅ (commit pending owner review)
+- BUG-03 fixed: `clampsuite/analysis/__init__.py` now imports `evoked` and `lfp`; both subpackage `__init__.py` files filled with `from . import acq, epoch` (matching chirp/current_clamp/postsynaptic/spontaneous_spikes) so `import clampsuite` registers everything.
+- BUG-04 fixed via renames: `chirp/epoch.py` `CurrentClampEpoch`→`ChirpEpoch`; `lfp/epoch.py` `EvokedPSCEpoch`→`LFPEpoch`; `lfp/acq.py` `AcquisitionAnalysis`→`LFPAcquisition`; `evoked/acq.py` `AcquisitionAnalysis`→`EvokedPSCAcquisition` (evoked epoch class name `EvokedPSCEpoch` was already correct and stays). No references outside `analysis/**` existed (verified by repo-wide search; GUI resolves via registry keys only).
+- Copied current-clamp docstrings fixed in `chirp/epoch.py` (ChirpConfig docstring also documented `iv_start`/`iv_end`/`rectify` attributes that don't exist on the class — removed), `chirp/acq.py` (ChirpAcquisitionConfig), `postsynaptic/epoch.py` ("postynaptic" typo, "spike detection"→"event detection", "current clamp analysis"→"postsynaptic analysis", "Acquistion" typo).
+- Registry coherence: added minimal registered config stubs `EvokedPSCAcquisitionConfig`/`EvokedPSCConfig` and `LFPAcquisitionConfig`/`LFPConfig` (no extra fields; key-scoped `analysis_key()` only) so every epoch key resolves all four registry lookups. The evoked/lfp epoch+acq classes remain abstract stubs (no `analyze`/`features` bodies) — instantiation is later-chunk work (C8e–h territory).
+- Added `tests/analysis/__init__.py` + `tests/analysis/test_registry.py`: (a) `import clampsuite` registers exactly the 6 keys (`current_clamp`, `chirp`, `evoked_psc`, `lfp`, `psc`, `spontaneous_spikes`) in acquisitions+epochs; (b) per-key param test that all four getters resolve with matching `analysis_key()`; (c) unknown keys raise `ValueError` on all four getters.
+- Deltas: `18 passed` → **`29 passed · 20 deselected · 0 errors · 0 failures`** (`pytest -m "not network"`; coverage run also green, TOTAL 35%).
+- Follow-ups: evoked/lfp analyses are still unimplemented stubs (abstract methods) — fine for now, but C8e–h-style tests for them would need real implementations first. Commit `refactor/C2: ...` left to owner (per session agreement).
 
 ### 2026-12-01 — C1 ✅ (commit pending owner review)
 - Deleted the 6 dead test modules (BUG-01): `tests/current_clamp_acq_test.py`, `tests/mini_acq_test.py`, `tests/oepsc_acq_test.py`, `tests/lfp_acq_test.py`, `tests/filter_acq_test.py`, `tests/functions/filter_functions_test.py` (superseded in C3). Stale `__pycache__` dirs removed too.
