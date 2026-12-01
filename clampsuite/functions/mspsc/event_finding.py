@@ -23,29 +23,32 @@ def deconvolve_array(
     template_params: TemplateParams,
     decon_type: Literal["fft", "weiner"],
     filter_settings: FIRFilter,
-    lambd: float = 4,
 ) -> np.ndarray:
-    """The Wiener deconvolution equation can be found on GitHub from pbmanis
+    """Deconvolve a filtered signal with a synthetic PSC template.
+
+    The Wiener deconvolution equation can be found on GitHub from pbmanis
     and danstowell. The basic idea behind this function is deconvolution
-    or divsion in the frequency domain. I have found that changing lambd
-    from 2-10 does not seem to affect the performance of the Wiener
-    equation. The fft deconvolution type is the most simple and default
-    choice and is also what the original paper used.
+    or division in the frequency domain. The fft deconvolution type is the
+    most simple and default choice and is also what the original paper
+    used.
 
     Pernía-Andrade, A. J. et al. A Deconvolution-Based Method with High
     Sensitivity and Temporal Resolution for Detection of Spontaneous
     Synaptic Currents In Vitro and In Vivo. Biophysical Journal 103,
     1429–1439 (2012).
 
-
     Parameters
     ----------
     array : Filtered signal in a numpy array form. There are edge effects if
         an unfiltered signal is used.
-    kernel : A representative PSC or PSP. Can be an averaged or synthetic
-        template.
-    lambd : Signal to noise ratio. A SNR anywhere from 1 to 10 seems to work
-        without determining the exact noise level.
+    fs : Sampling rate of the signal in Hz.
+    template_params : Parameters used to build the PSC template kernel. The
+        template's ``sample_rate`` must match ``fs``.
+    decon_type : ``"fft"`` performs plain division in the frequency domain;
+        ``"weiner"`` regularizes the division with the dynamic
+        noise-to-signal power ratio estimated from the data.
+    filter_settings : FIR filter applied to the deconvolved signal; the
+        division amplifies high frequency noise that the filter removes.
 
     Returns
     -------
@@ -56,7 +59,12 @@ def deconvolve_array(
     # The kernel needs to be the same length as the array that is being
     # deconvolved.
     template = create_template(**asdict(template_params))
-
+    if len(array) < len(template):
+        raise ValueError(
+            f"The signal ({len(array)} samples) is shorter than the "
+            f"template ({len(template)} samples); increase the template "
+            "params' length or spacer, or use a longer signal."
+        )
     kernel = np.hstack((template, np.zeros(len(array) - len(template))))
     H = fft(kernel)
 
@@ -67,10 +75,18 @@ def deconvolve_array(
     elif decon_type == "weiner":
         noise_std = noise_mad(array)
         signal_var = np.var(array)
+        # Wiener regularization is the noise-to-signal power ratio.
+        # 1f78b3d made the regularization dynamic but carried the `**2`
+        # over from the fixed-`lambd` era, which under-regularized by
+        # the squared SNR.
         lambda_reg = noise_std**2 / (signal_var + 1e-10)
 
         deconvolved_array = np.real(
-            ifft(fft(array) * np.conj(H) / (H * np.conj(H) + lambda_reg**2))
+            ifft(fft(array) * np.conj(H) / (H * np.conj(H) + lambda_reg))
+        )
+    else:
+        raise ValueError(
+            f"decon_type '{decon_type}' not recognized; use 'fft' or 'weiner'."
         )
     deconvolved_array = filter_settings(
         deconvolved_array - deconvolved_array.mean(), fs

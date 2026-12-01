@@ -1,6 +1,4 @@
-from typing import Literal, NamedTuple
-
-import numpy as np
+from typing import NamedTuple
 
 from .event import PostsynapticEvent
 
@@ -11,7 +9,7 @@ class EventCriteria(NamedTuple):
     min_rise_time: float
     max_rise_time: float
     min_decay_time: float
-    decay_rise: float
+    decay_rise: bool
 
 
 def check_event(
@@ -19,12 +17,14 @@ def check_event(
     previous_event: PostsynapticEvent | None,
     event_criteria: EventCriteria,
 ) -> bool:
-    """The function is used to screen out events based
-    on several values set by the experimenter.
+    """Screen an analyzed event against the experimenter's criteria.
 
     Args:
-        event (MiniEvent): An analyzed MiniEvent
-        events (list): List of previous events
+        event: An analyzed PostsynapticEvent.
+        previous_event: The event preceding ``event`` in the acquisition
+            (``None`` for the first event, which is only held to the
+            ``mini_spacing`` distance from the start of the acquisition).
+        event_criteria: The screening criteria set by the experimenter.
 
     Returns:
         Bool: Boolean value can be used to determine if
@@ -58,52 +58,3 @@ def check_event(
         return False
     else:
         return True
-
-
-def create_events(
-    events: list | np.ndarray,
-    event_length: float,
-    array: np.ndarray,
-    fs: float,
-    event_criteria: EventCriteria,
-    curve_fit_type: Literal[0, 1, 2] = 0,
-) -> list[PostsynapticEvent]:
-    """This functions creates the events based on the list of peaks found
-    from the deconvolution. Events less than 20 ms before the end of
-    the acquisitions are not counted. Events get screened out based on
-    the experimenters settings.
-    """
-    # Create the lists to store values need for analysis.
-    postsynaptic_events = []
-    event_peaks = []
-
-    # The for loop won't run if there are no events.
-    # So there is no need to catch instances when
-    # there are no events.
-
-    size = len(array)
-    s_r_c = fs / 1000
-
-    for peak in events:
-        if size - peak < 20 * s_r_c:
-            pass
-        else:
-            # Create the mini class then analyze.
-            try:
-                event = PostsynapticEvent(
-                    array=array,
-                    fs=fs,
-                    start_index=peak,
-                    event_length=event_length,
-                )
-                event.find_peak()
-                event_peak = event._analysis_variables["event_index"]
-
-                # Screen out methods using the function.
-                # See the function below for further details.
-                if not np.isnan(event_peak) or event_peak not in event_peaks:
-                    event_peaks.append(event_peak)
-                    postsynaptic_events += [event]
-            except Exception:
-                pass
-    return postsynaptic_events

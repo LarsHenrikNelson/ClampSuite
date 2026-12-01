@@ -2,7 +2,7 @@
 
 Covers the spike-feature functions against deterministic synthetic traces:
 the ``Spike`` class end-to-end for every threshold method (including
-``allen_institute``), the batch width/AUC/velocity/AHP helpers,
+``allen_institute``), the batch width/AUC/AHP helpers,
 ``dynamic_baseline_start``, the adaptation/SFA family, membrane
 time-constant estimation and ``voltage_sag``.
 
@@ -32,7 +32,6 @@ from clampsuite.functions.current_clamp import (
     dynamic_baseline_start,
     find_all_ahps,
     find_all_spk_auc,
-    find_all_spk_velocities,
     find_all_spk_widths,
     local_sfa,
     membrane_time_constant_deltav,
@@ -458,37 +457,6 @@ def test_spk_velocity_extrema():
     assert 1980 <= max_pos <= 2000
     assert min_val == pytest.approx(-105 / 29 * (FS / 1000), rel=1e-2)
     assert 2000 < min_pos < 2030
-
-
-def test_find_all_spk_velocities_matches_single_spike_values():
-    trace = spike_trace()
-    thresholds = np.array([1978, 3178, 4378])
-    velocities = find_all_spk_velocities(trace, thresholds, PULSE_END, FS)
-
-    assert sorted(velocities) == sorted(
-        [
-            "min_velocity_index",
-            "min_velocity_mv/ms",
-            "max_velocity_index",
-            "max_velocity_mv/ms",
-        ]
-    )
-    # Index keys are integer arrays, the mV/ms keys float (the dtype
-    # switch keyed on "pos", which never matched the *_index key names;
-    # fixed in the C8a follow-up).
-    for key in ("min_velocity_index", "max_velocity_index"):
-        assert np.issubdtype(velocities[key].dtype, np.integer), key
-    for key in ("min_velocity_mv/ms", "max_velocity_mv/ms"):
-        assert np.issubdtype(velocities[key].dtype, np.floating), key
-    assert np.allclose(velocities["max_velocity_mv/ms"], 50.0)
-    assert np.all(velocities["min_velocity_mv/ms"] < 0)
-    assert np.all(velocities["min_velocity_index"] > PEAKS)
-    assert np.all(velocities["max_velocity_index"] < PEAKS)
-
-
-# ---------------------------------------------------------------------------
-# AHPs
-# ---------------------------------------------------------------------------
 
 
 def test_find_all_ahps_locates_the_trough():

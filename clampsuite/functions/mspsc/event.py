@@ -2,7 +2,7 @@ from typing import Literal
 
 import numpy as np
 
-from ...functions.curve_fit import DExpDecay, SExpDecay, estimate_decay
+from ...functions.curve_fit import DExpDecay, DExpDecayFit, SExpDecay, estimate_decay
 from ...functions.general import regress_subset
 from .event_baseline import find_baseline
 from .event_peak import find_peak
@@ -83,10 +83,18 @@ class PostsynapticEvent:
         self["baseline_index"] = int(baseline + self["start_index"])
 
     def estimate_decay(self):
+        """Estimate the decay tau from the raw data frame.
+
+        ``curve_fit.estimate_decay`` internally flips positive-going
+        events, so its y value comes back in the negated frame; mirror it
+        back into the raw data frame for positive-going events.
+        """
         event_array = self.array[self["peak_index"] : self["end_index"]]
         baseline = self.array[self["baseline_index"]]
         event_array = event_array - baseline
         est_tau_y, est_tau_index = estimate_decay(event_array)
+        if self.array[self["peak_index"]] > baseline:
+            est_tau_y = -est_tau_y
         self["est_tau_y"] = est_tau_y + baseline
         self["est_tau_index"] = est_tau_index + self["peak_index"]
 
@@ -99,10 +107,12 @@ class PostsynapticEvent:
             else:
                 end_index = self["end_index"]
         elif end_index is not None:
-            event_end = int((est_tau * 5) * self.s_r_c) + self["start_index"]
+            # est_tau is peak-anchored, so the 5 tau window starts at the
+            # peak.
+            event_end = int((est_tau * 5) * self.s_r_c) + self["peak_index"]
             end_index = min(event_end, end_index)
         else:
-            event_end = int((est_tau * 5) * self.s_r_c) + self["start_index"]
+            event_end = int((est_tau * 5) * self.s_r_c) + self["peak_index"]
             end_index = min(self["end_index"], event_end)
 
         y = self.array[peak:end_index]
@@ -117,7 +127,13 @@ class PostsynapticEvent:
     def decay(self) -> tuple[np.ndarray, np.ndarray]:
         if self._decay_fit is not None:
             fit_object = self._decay_fit
-            tau = fit_object.params.tau
+            params = fit_object.params
+            # DExpDecayFit has no `tau` field; the extent follows the
+            # slow component.
+            if isinstance(params, DExpDecayFit):
+                tau = params.tau_slow
+            else:
+                tau = params.tau
             end = tau * 5
             x = np.linspace(0, end, endpoint=False)
             y = fit_object.predict(x)
@@ -169,8 +185,11 @@ class PostsynapticEvent:
         slope = regress_subset(
             self.array[self["baseline_index"] : self["peak_index"]], start, stop
         )
+        # The rate is a magnitude; the slope of a negative-going event is
+        # negative. (The abs used to be applied to the samples branch
+        # only, so the default ms output was signed.)
         if output_type == "ms":
-            return slope * (self.fs / 1000)
+            return np.abs(slope) * (self.fs / 1000)
         else:
             return np.abs(slope)
 
@@ -178,10 +197,17 @@ class PostsynapticEvent:
         self,
         output_type: Literal["ms", "samples"] = "ms",
     ) -> float:
+        """The decay tau estimated from the peak.
+
+        Measured from the peak to the 1/e crossing of the decay, matching
+        the original package's ``final_tau_x``; the rise time is excluded
+        so ``check_event`` can compare decay against rise and against
+        ``min_decay_time``.
+        """
         if output_type == "ms":
-            return (self["est_tau_index"] - self["baseline_index"]) / (self.fs / 1000)
+            return (self["est_tau_index"] - self["peak_index"]) / (self.fs / 1000)
         else:
-            return self["est_tau_index"] - self["baseline_index"]
+            return self["est_tau_index"] - self["peak_index"]
 
     def rise_rate(self, output_type: Literal["ms", "samples"] = "ms"):
         return self.amplitude() / self.rise_time(output_type=output_type)
