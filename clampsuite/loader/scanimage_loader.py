@@ -1,8 +1,8 @@
 import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 from scipy.io import loadmat, matlab
@@ -12,7 +12,10 @@ from .base_loader import BaseLoader
 
 
 class ScanImageLoader(BaseLoader):
-    _epoch_map: ClassVar = {0: "step", 1: "ramp"}
+    _epoch_map: ClassVar[dict[int, Literal["step", "ramp", "other"]]] = {
+        0: "step",
+        1: "ramp",
+    }
 
     def __init__(self, callback_func: Callable = print):
         super().__init__(callback_func)
@@ -43,7 +46,7 @@ class ScanImageLoader(BaseLoader):
             """
             A recursive function which constructs from matobjects nested dictionaries
             """
-            d = {}
+            d: dict[str, Any] = {}
             for strg in matobj._fieldnames:
                 elem = matobj.__dict__[strg]
                 if isinstance(elem, matlab.mat_struct):
@@ -61,7 +64,7 @@ class ScanImageLoader(BaseLoader):
             if they contain matobjects.
             """
             if ndarray.dtype != "float64":
-                elem_list = []
+                elem_list: list[Any] = []
                 for sub_elem in ndarray:
                     if isinstance(sub_elem, matlab.mat_struct):
                         elem_list.append(_todict(sub_elem))
@@ -76,12 +79,12 @@ class ScanImageLoader(BaseLoader):
         data = loadmat(filename, struct_as_record=False, squeeze_me=True)
         return _check_vars(data)
 
-    def find_stim_pulses(self, data_string: str) -> list[Any]:
+    def find_stim_pulses(self, data_string: str) -> list[str]:
         m = re.findall("lastLinesUsed={(.*?)}\rstate", data_string)
-        pulse_output = 0
+        pulse_output: list[str] = []
         if len(m) == 1:
-            m = m[0].split()
-            pulse_output = [i.replace("'", "") for i in m]
+            names = m[0].split()
+            pulse_output = [i.replace("'", "") for i in names]
             pulse_output = [i for i in pulse_output if i not in {"ao1", "ao0"}]
         else:
             raise ValueError("No pulses found in the data string")
@@ -98,17 +101,17 @@ class ScanImageLoader(BaseLoader):
         duration = 0.0
         width = 0.0
         if len(temp_string) == 1:
-            temp_string = temp_string[0]
-            amp_temp = re.findall("amplitude=(.*?);", temp_string)
+            pulse_string = temp_string[0]
+            amp_temp = re.findall("amplitude=(.*?);", pulse_string)
             amp = float(amp_temp[0])
-            start_temp = re.findall("delay=(.*?);", temp_string)
+            start_temp = re.findall("delay=(.*?);", pulse_string)
             start = float(start_temp[0])
-            duration_temp = re.findall("duration=(.*?);", temp_string)
+            duration_temp = re.findall("duration=(.*?);", pulse_string)
             duration = float(duration_temp[0])
-            width_temp = re.findall("pulseWidth=(.*?);", temp_string)
+            width_temp = re.findall("pulseWidth=(.*?);", pulse_string)
             width = float(width_temp[0])
             end = start + width
-            ramp_temp = re.findall(r"ramp=(.*?);", temp_string)
+            ramp_temp = re.findall(r"ramp=(.*?);", pulse_string)
             ramp = ramp_temp[0]
         return amp, start, end, ramp, duration
 
@@ -121,15 +124,15 @@ class ScanImageLoader(BaseLoader):
         pulse_start_index = 0.0
         isi = 0.0
         if len(temp_string) == 1:
-            temp_string = temp_string[0]
-            pulse_start_index = re.findall("delay=(.*?);", temp_string)
-            pulse_start_index = float(pulse_start_index[0])
-            pulse_width = re.findall("pulseWidth=(.*?);", temp_string)
-            pulse_width = float(pulse_width[0])
-            num_pulses = re.findall("numPulses=(.*?);", temp_string)
-            num_pulses = int(num_pulses[0])
-            isi = re.findall("isi=(.*?);", temp_string)
-            isi = float(isi[0])
+            pulse_string = temp_string[0]
+            start_temp = re.findall("delay=(.*?);", pulse_string)
+            pulse_start_index = float(start_temp[0])
+            width_temp = re.findall("pulseWidth=(.*?);", pulse_string)
+            pulse_width = float(width_temp[0])
+            num_temp = re.findall("numPulses=(.*?);", pulse_string)
+            num_pulses = int(num_temp[0])
+            isi_temp = re.findall("isi=(.*?);", pulse_string)
+            isi = float(isi_temp[0])
         return num_pulses, isi, pulse_start_index
 
     def has_pulse_data(self, data_string: str, component: str) -> bool:
@@ -178,7 +181,7 @@ class ScanImageLoader(BaseLoader):
         train, so paired pulse data has its pulses at segment 1 and
         segment 3.
         """
-        seg_type = "ramp" if ramp else "step"
+        seg_type: Literal["step", "ramp"] = "ramp" if ramp else "step"
         segments = [PulseSegment(0.0, max(delay, 0.0), 0.0, "step")]
         for k in range(num_pulses):
             pulse_start = max(delay + k * isi, 0.0)
@@ -203,7 +206,7 @@ class ScanImageLoader(BaseLoader):
         This function takes pathlib.PurePath object or string as the input.
         All the data that is in time is converted to samples.
         """
-        acq_dict = {}
+        acq_dict: dict[str, Any] = {}
         acq_dict["name"] = Path(path).stem
         matfile1 = self.load_mat(path)
         name = next(i for i in matfile1 if "AD" in i)
@@ -264,7 +267,7 @@ class ScanImageLoader(BaseLoader):
             cycle_tracker[value.epoch][amp] += 1
 
     def load_files(
-        self, file_paths: list[Path] | list[str]
+        self, file_paths: Sequence[Path | str]
     ) -> defaultdict[int, dict[int, AcquisitionData]]:
         acquisitions = {}
         n_files = len(file_paths)

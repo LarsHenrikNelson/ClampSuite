@@ -67,6 +67,7 @@ class ExpDecay(Detrend):
             peak = maximum
         else:
             peak = minimum
+        fit_object: SExpDecay | DExpDecay
         if self.n_decays == 1:
             fit_object = SExpDecay()
         else:
@@ -76,7 +77,7 @@ class ExpDecay(Detrend):
         fit_object.fit(x, y)
         y_fit = fit_object.predict(x)
         self.baseline_ = np.zeros(array.size)
-        self.baseline_[:peak] = y_fit
+        self.baseline_[peak:] = y_fit
         return array - self.baseline_
 
 

@@ -1,5 +1,6 @@
 import json
 from math import nan
+from collections.abc import Sequence
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Callable
 
@@ -120,9 +121,13 @@ class JSONLoader(BaseLoader):
                     data[key] = np.array(data[key])
         return data
 
-    def load_files(self, file_paths: list[Path] | list[str]):
+    # JSON files round-trip raw parameter dicts, not AcquisitionData
+    # objects; revisited with the C8i json_loader round-trip tests.
+    def load_files(  # type: ignore[override]
+        self, file_paths: Sequence[Path | str]
+    ) -> dict[int, dict]:
         nacqs = len(file_paths)
-        acquisitions = {}
+        acquisitions: dict[int, dict] = {}
         for count, i in enumerate(file_paths):
             data = self.load_json_file(i)
             acquisitions[int(data["acq_number"])] = data

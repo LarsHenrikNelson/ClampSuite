@@ -172,6 +172,13 @@ class AcquisitionData:
         return data
 
     def get_baseline(self, step: int | None = None) -> np.ndarray:
+        """Baseline of the acquisition after preprocessing.
+
+        Runs the first ``step`` preprocessors (all of them by default) on
+        the raw acquisition and returns the baseline recorded by the last
+        ``Detrend`` preprocessor. When no detrending ran, the processed
+        data itself is returned as the baseline.
+        """
         if self.rc_check_pulse_start_index != self.rc_check_pulse_end_index:
             data = self.array[: self.rc_check_pulse_start_index] * self.gain
         else:
@@ -179,12 +186,14 @@ class AcquisitionData:
 
         if step is None:
             step = len(self._preprocessors)
-        for i in np.arange(step):
-            data = self._preprocessors[i](data, self.fs)
-            if isinstance(self._preprocessors[i], Detrend):
-                baseline = self._preprocessors[i].baseline_
-            if not isinstance(baseline, np.ndarray):
-                baseline = np.full(baseline, data)
+        baseline: np.ndarray | None = None
+        for i in range(step):
+            preprocessor = self._preprocessors[i]
+            data = preprocessor(data, self.fs)
+            if isinstance(preprocessor, Detrend):
+                baseline = preprocessor.baseline_
+        if baseline is None:
+            return data
         return baseline
 
     def clear_preprocessors(self) -> None:

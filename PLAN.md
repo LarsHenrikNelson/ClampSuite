@@ -73,7 +73,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C0 | uv toolchain consolidation | — | ✅ 2026-12-01 |
 | C1 | Clear dead tests → green baseline | C0 | ✅ 2026-12-01 |
 | C2 | Analysis wiring + registry safety net | C1 | ✅ 2026-12-01 |
-| C3 | Preprocess fixes + tests | C1 | ☐ |
+| C3 | Preprocess fixes + tests | C1 | ✅ 2026-12-01 |
 | C4 | ExpManager fixes + test rewrite | C2 | ☐ |
 | C5 | Ruff bring-up | C1 | ☐ |
 | C6 | mypy bring-up | C5 | ☐ |
@@ -189,6 +189,19 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — C3 ✅ (commit pending owner review)
+- BUG-07 fixed in `preprocess/filter.py`: `EWMAFilter` got its missing `__call__` (delegates to `ewma_filter`); `SavgolFilter.__call__` now passes `deriv`/`delta`/`mode` through to `savgol_filter`; `MedianFilter.__call__` had a *possibly-unbound* `order` (`int` default never assigned — would raise `UnboundLocalError` at runtime), fixed with unconditional `int(self.order)`.
+- BUG-07 EWMA regression found via git archaeology: the refactor changed `a = [1, alpha - 1]` to `a = 1`, turning plain `ewma` into a pure gain (verified against legacy `ewma_filt` at 720491f). Restored `a = [1, alpha - 1]`; `ewma_a` was already faithful to legacy.
+- BUG-07 FIR zero-phase branch **verified, not changed**: `"fir_zero"` → `signal.filtfilt`, plain `"fir"` → centered single-pass convolution — mapping is byte-identical to the original intent (8692a1c) and consistent with IIR `"*_zero"` → `sosfiltfilt`. Documented with a comment; no behavior change.
+- FIR/IIR/Remez `__call__` now raise `ValueError` when both cutoffs are `None` (previously fell through every branch → unbound `filt_array`; also required for mypy).
+- BUG-08 fixed in `loader/acquisition_data.py::get_baseline`: unbound `baseline` when no `Detrend` ran (now returns the processed data as its own baseline) and the nonsensical `np.full(baseline, data)` branch removed; `np.arange` loop → `range`; docstring added.
+- Extra fixes needed for the gates: `ExpDecay` baseline assignment `baseline_[:peak] = y_fit` was a size-broadcast crash (y_fit has `n - peak` samples); now `baseline_[peak:] = y_fit` (fit covers the post-peak decay, pre-peak baseline stays 0). `Polyphase.__call__` used hardcoded `8, 2` instead of its `up`/`down` fields (defaults preserved behavior).
+- mypy tooling: `mypy_path = "clampsuite"` made `clampsuite/types.py` shadow stdlib `types` (mypy could not even start) — removed; added `follow_imports = "silent"` so per-package gates report only the named packages (C6 lists all non-frozen packages explicitly, so nothing stays hidden). Loader typing cleanup: `Sequence[Path | str]` loader signatures (mypy joined `list[Path] | list[str]` iteration to `object`), `dict[str, Any]` annotations, `secondary_channel: int | None`, typed `_epoch_map`s, `PulseSegment` Literal typing, `json_loader.load_files` override annotated with `# type: ignore[override]` (returns raw parameter dicts, not `AcquisitionData` — revisit at C8i).
+- Added `tests/preprocess/` (`__init__.py`, `conftest.py` with a `make_acq` factory, `test_filter.py` 40 tests, `test_detrend.py` 12 incl. `get_baseline`, `test_resample.py` 7 incl. `fs_multiplier`→`AcquisitionData.fs`, `test_registry.py` 6): IIR bessel/butter ±zero (pass/stop band tone amplitudes + zero-vs-causal peak alignment), FIR/Remez low/high/bandpass, Savgol smoothing + deriv/delta exactness + mode, Wiener, Median spike removal, NoFilter, EWMA both variants, `check_*_filter_input` matrices, detrend family, resample family, registry keys.
+- Deltas: `29 passed` → **`103 passed · 20 deselected · 0 errors · 0 failures`**; `uv run mypy clampsuite/preprocess clampsuite/loader` → clean (11 files). Coverage: preprocess 98–100%, `acquisition_data` 93%, `neo_loader` 88%; `json_loader` (19%) and `scanimage_loader` (13%) remain for C8i.
+- Surprises: MedianFilter unbound-`order` and EWMA `a = 1` regressions were not in the ledger; both found while writing the required tests.
+- Follow-ups: `Pchip` resampler actually uses `make_interp_spline` (misnomer, not pchip) — flagged for a later chunk, not changed here. Remez stopband ripple with default unit weights is ~0.1–0.25 (tested accordingly); consider exposing weights later. Commit `fix/C3: ...` left to owner (per session agreement).
 
 ### 2026-12-01 — C2 ✅ (commit pending owner review)
 - BUG-03 fixed: `clampsuite/analysis/__init__.py` now imports `evoked` and `lfp`; both subpackage `__init__.py` files filled with `from . import acq, epoch` (matching chirp/current_clamp/postsynaptic/spontaneous_spikes) so `import clampsuite` registers everything.

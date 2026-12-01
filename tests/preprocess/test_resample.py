@@ -1,0 +1,90 @@
+"""Resample preprocessor tests (CHUNK-3).
+
+Covers spline/decimation/polyphase resampling and the
+``fs_multiplier`` -> ``AcquisitionData.fs`` contract.
+"""
+
+import numpy as np
+import pytest
+
+from clampsuite.preprocess.resample import BSpline, Decimate, Pchip, Polyphase
+from clampsuite.loader import PulseSegment
+
+FS = 10000.0
+
+
+def slow_sine(n: int = 10000, freq: float = 5.0) -> np.ndarray:
+    return np.sin(2 * np.pi * freq * np.arange(n) / FS)
+
+
+# --------------------------------------------------------- splines -------
+def test_bspline_upsamples():
+    data = slow_sine()
+    proc = BSpline(k=3, order=4)
+    out = proc(data, FS)
+    assert out.size == data.size * 4
+    assert proc.fs_multiplier == 4
+    assert np.allclose(out[::4], data, atol=1e-8)
+
+
+def test_pchip_upsamples():
+    data = slow_sine()
+    proc = Pchip(k=3, order=4)
+    out = proc(data, FS)
+    assert out.size == data.size * 4
+    assert proc.fs_multiplier == 4
+    assert np.allclose(out[::4], data, atol=1e-8)
+
+
+# -------------------------------------------------------- decimate -------
+def test_decimate_downsamples():
+    data = slow_sine()
+    proc = Decimate(q=4)
+    out = proc(data, FS)
+    assert out.size == data.size // 4
+    assert proc.fs_multiplier == pytest.approx(0.25)
+    assert np.allclose(out, data[::4], atol=0.1)
+
+
+# -------------------------------------------------------- polyphase ------
+def test_polyphase_default_up_down():
+    data = slow_sine()
+    proc = Polyphase()
+    out = proc(data, FS)
+    assert out.size == data.size * 4
+    assert proc.fs_multiplier == pytest.approx(4.0)
+    # output index 4*i corresponds to input index i
+    assert np.allclose(out[40:39960:4], data[10:-10], atol=0.05)
+
+
+def test_polyphase_respects_up_down():
+    data = slow_sine()
+    proc = Polyphase(up=3, down=1)
+    out = proc(data, FS)
+    assert out.size == data.size * 3
+    assert proc.fs_multiplier == pytest.approx(3.0)
+
+
+# ------------------------------------ fs_multiplier -> AcquisitionData ----
+def test_fs_multiplier_updates_acquisition_fs(make_acq):
+    acq = make_acq(fs=FS)
+    acq.add_preprocessor(BSpline(order=4))
+    data = acq.acquisition
+    assert data.size == 40000
+    assert acq.fs == pytest.approx(40000.0)
+    # 100 ms start, 101 ms end at 40 kHz
+    assert acq.pulse_indices(1) == (4000, 4040)
+
+
+def test_fs_multiplier_downsample_updates_acquisition_fs(make_acq):
+    segments = [
+        PulseSegment(0.0, 100.0, 0.0),
+        PulseSegment(100.0, 2.0, -50.0),
+        PulseSegment(102.0, 898.0, 0.0),
+    ]
+    acq = make_acq(segments=segments, fs=FS)
+    acq.add_preprocessor(Decimate(q=4))
+    data = acq.acquisition
+    assert data.size == 2500
+    assert acq.fs == pytest.approx(2500.0)
+    assert acq.pulse_indices(1) == (250, 255)

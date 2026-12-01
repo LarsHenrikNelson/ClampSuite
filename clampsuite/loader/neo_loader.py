@@ -1,7 +1,7 @@
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 from neo.rawio import AxonRawIO
@@ -12,7 +12,10 @@ from .base_loader import BaseLoader
 
 
 class ABFLoader(BaseLoader):
-    _epoch_map: ClassVar = {1: "step", 2: "ramp"}
+    _epoch_map: ClassVar[dict[int, Literal["step", "ramp", "other"]]] = {
+        1: "step",
+        2: "ramp",
+    }
 
     def __init__(
         self,
@@ -22,7 +25,7 @@ class ABFLoader(BaseLoader):
     ):
         super().__init__(callback_func)
         self.main_channel = 0
-        self.secondary_channel = None
+        self.secondary_channel: int | None = None
         self.acq_count = 0
         self.epoch_count = 0
         self.cycle_count = 0
@@ -133,7 +136,7 @@ class ABFLoader(BaseLoader):
             offset = int(n_samples * 15625 / 10**6)
         else:
             offset = 0
-        temp_dict = {}
+        temp_dict: dict[int, dict[str, Any]] = {}
         if file.header is None:
             raise ValueError("File header is None")
         nacqs = file.header["nb_segment"][0]
@@ -141,7 +144,7 @@ class ABFLoader(BaseLoader):
         t = file._axon_info["rec_datetime"]
         time = t.hour * 3600 + t.minute * 60 + t.second
         for i in range(nacqs):
-            acq_dict = {}
+            acq_dict: dict[str, Any] = {}
             self.acq_count += 1
             acq_dict["acq_number"] = self.acq_count
             acq_dict["time_stamp"] = time + file.segment_t_start(
@@ -176,10 +179,10 @@ class ABFLoader(BaseLoader):
         epoch_info = file._axon_info["dictEpochInfoPerDAC"]
         if epoch_info:
             self.pulse_from_epoch(file, temp_dict)
-        temp_dict = {key: AcquisitionData(**val) for key, val in temp_dict.items()}
-        return temp_dict
+        acqs = {key: AcquisitionData(**val) for key, val in temp_dict.items()}
+        return acqs
 
-    def process_data_files(self, data_files: list) -> dict[int, AcquisitionData]:
+    def process_data_files(self, data_files: list[AxonRawIO]) -> dict[int, AcquisitionData]:
         output_dict = {}
         for file in data_files:
             self.cycle_count += 1
@@ -191,7 +194,7 @@ class ABFLoader(BaseLoader):
         return output_dict
 
     def load_files(
-        self, file_paths: list[Path] | list[str]
+        self, file_paths: Sequence[Path | str]
     ) -> defaultdict[int, dict[int, AcquisitionData]]:
         data_files = []
         self.cycle_count = 0

@@ -102,8 +102,7 @@ class MedianFilter(Filter):
     name: ClassVar[str] = "median"
 
     def __call__(self, array: np.ndarray, fs: float) -> np.ndarray:
-        if isinstance(self.order, float):
-            order = int(self.order)
+        order = int(self.order)
         filt_array = signal.medfilt(array, order)
         return filt_array
 
@@ -126,14 +125,20 @@ class EWMAFilter(Filter):
 
     name: ClassVar[str] = "ewma"
 
+    def __call__(self, array: np.ndarray | list, fs: float) -> np.ndarray:
+        return self.ewma_filter(array, fs)
+
     def ewma_filter(self, array: np.ndarray | list, fs: float):
         alpha = 1 - np.exp(np.log(1 - self.sum_proportion) / self.window)
         if self.filter_type == "ewma_a":
             num = np.power(1.0 - alpha, np.arange(self.window + 1))
             b = num / np.sum(num)
+            a: list[float] | float = 1
         else:
             b = [alpha]
-        a = 1
+            # Restored from the legacy implementation; with ``a = 1`` the
+            # filter degenerates into a pure gain.
+            a = [1, alpha - 1]
         filtered = signal.filtfilt(b, a, array)
         return filtered
 
@@ -152,7 +157,12 @@ class SavgolFilter(Filter):
 
     def __call__(self, array: np.ndarray | list, fs: float) -> np.ndarray:
         filtered_array = signal.savgol_filter(
-            array, self.window_length, self.polyorder, mode="nearest"
+            array,
+            self.window_length,
+            self.polyorder,
+            deriv=self.deriv,
+            delta=self.delta,
+            mode=self.mode,
         )
         return filtered_array
 
@@ -186,6 +196,12 @@ class FIRFilter(Filter):
     name: ClassVar[str] = "fir"
 
     def __call__(self, array: np.ndarray, fs: float):
+        if self.high_pass is None and self.low_pass is None:
+            raise ValueError("High_pass or low_pass or both must be provided.")
+        # Verified against the legacy implementation: "fir_zero" filters
+        # forward-backward (zero phase, matching the IIR "*_zero" ->
+        # sosfiltfilt convention); plain "fir" applies a single centered
+        # convolution pass.
         if "zero" in self.filter_type:
             filt_func = signal.filtfilt
         else:
@@ -256,6 +272,8 @@ class RemezFilter(Filter):
     name: ClassVar[str] = "remez"
 
     def __call__(self, array: np.ndarray | list, fs: float) -> np.ndarray:
+        if self.high_pass is None and self.low_pass is None:
+            raise ValueError("High_pass or low_pass or both must be provided.")
         if self.high_pass is not None and self.low_pass is not None:
             filt = signal.remez(
                 self.order,
@@ -313,6 +331,8 @@ class IIRFilter(Filter):
     name: ClassVar[str] = "iir"
 
     def __call__(self, array: np.ndarray | list, fs: float) -> np.ndarray:
+        if self.high_pass is None and self.low_pass is None:
+            raise ValueError("High_pass or low_pass or both must be provided.")
         if "bessel" in self.filter_type:
             filt_design = signal.bessel
         else:

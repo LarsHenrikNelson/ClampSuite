@@ -46,9 +46,11 @@ version = {attr = "clampsuite.__version__"}
 find = {}
 
 [tool.mypy]
-mypy_path = "clampsuite"
 check_untyped_defs = true
 ignore_missing_imports = true
+# Errors are only reported for files passed explicitly; C6 widens the file
+# list to the full non-frozen surface, so no module stays unchecked.
+follow_imports = "silent"
 
 [tool.ruff.lint]
 ignore = ["F401"]
