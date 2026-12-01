@@ -1,154 +1,66 @@
+"""Minimal ExpManager tests for the current API (CHUNK-1).
+
+The full rewrite (loader matrix by suffix, preprocessor application, and the
+analyze -> get_all_data end-to-end contract) lands in CHUNK-4 together with
+the BUG-05/BUG-06 fixes, so this file only covers behavior that is already
+correct in the current orchestration tier.
+"""
+
+from pathlib import Path
+
 import pytest
 
+from clampsuite.loader import ABFLoader
 from clampsuite.manager import ExpManager
 
-
-def test_exp_manager_data():
-    assert len(ExpManager.windows) > 0
-    assert len(ExpManager.filters) > 0
+DATA_DIR = Path(__file__).resolve().parents[0] / "data" / "abf"
+ABF_FILE = DATA_DIR / "2026_04_08_0002.abf"
 
 
-@pytest.mark.parametrize(
-    "data, name",
-    [
-        ("current_clamp_data_scanimage", "current_clamp"),
-        ("msn_mepsc_data_scanimage", "mini"),
-        ("oepsc_data_scanimage", "oepsc"),
-        ("olfp_data_scanimage", "lfp"),
-    ],
-)
-def test_create_exp(request, data, name):
-    result = request.getfixturevalue(data)
-    exp_manager = ExpManager()
-    exp_manager.create_exp(name, result)
-    acq_n = list(exp_manager.acquisitions.keys())[0]
-    assert name == exp_manager.acquisitions[acq_n].analysis
+def test_default_state():
+    exp = ExpManager()
+    assert exp.analysis_config == []
+    assert exp.analysis == {}
+    assert exp.epochs == {}
+    assert exp.loader is None
 
 
-@pytest.mark.parametrize(
-    "data, name",
-    [
-        ("current_clamp_data_scanimage", "current_clamp"),
-        ("msn_mepsc_data_scanimage", "mini"),
-        ("oepsc_data_scanimage", "oepsc"),
-        ("olfp_data_scanimage", "lfp"),
-    ],
-)
-def test_mini_analysis_data(request, data, name):
-    result = request.getfixturevalue(data)
-    exp_manager = ExpManager()
-    exp_manager.create_exp(name, result)
-    acq_n = list(exp_manager.acquisitions.keys())[0]
-    assert name == exp_manager.acquisitions[acq_n].analysis
-    assert len(exp_manager.acquisitions) == len(result)
+def test_set_callback():
+    calls = []
+    exp = ExpManager()
+    exp.set_callback(calls.append)
+    exp.callback_func("hello")
+    assert calls == ["hello"]
 
 
-def test_delete_acq(msn_mepsc_data_scanimage):
-    exp_manager = ExpManager()
-    exp_manager.create_exp("mini", msn_mepsc_data_scanimage)
-    exp_manager.delete_acq(exp="mini", acq=61)
-    assert 61 in exp_manager.deleted_acqs["mini"].keys()
-    assert 61 not in exp_manager.acquisitions["mini"].keys()
+def test_load_acqs_autodetects_abf_loader():
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.load_acqs(ABF_FILE)
+    assert isinstance(exp.loader, ABFLoader)
+    assert len(exp.epochs) > 0
+    assert isinstance(exp.epochs[next(iter(exp.epochs))], dict)
 
 
-@pytest.mark.parametrize(
-    "data, name",
-    [
-        ("current_clamp_data_scanimage", "current_clamp"),
-        ("msn_mepsc_data_scanimage", "mini"),
-        ("oepsc_data_scanimage", "oepsc"),
-        ("olfp_data_scanimage", "lfp"),
-    ],
-)
-def test_static_load_acq(request, data, name):
-    result = request.getfixturevalue(data)
-    acq = ExpManager.load_acq(analysis=name, path=result[0])
-    assert acq.analysis == name
+def test_load_acqs_accepts_str_path():
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.load_acqs(str(ABF_FILE))
+    assert isinstance(exp.loader, ABFLoader)
 
 
-@pytest.mark.parametrize(
-    "data, name",
-    [
-        ("current_clamp_data_scanimage", "current_clamp"),
-        ("msn_mepsc_data_scanimage", "mini"),
-        ("oepsc_data_scanimage", "oepsc"),
-        ("olfp_data_scanimage", "lfp"),
-    ],
-)
-def test_static_load_acqs(request, data, name):
-    result = request.getfixturevalue(data)
-    acq_dict = ExpManager.load_acqs(analysis=name, file_path=result)
-    keys = list(acq_dict.keys())
-    assert len(keys) != 0
-    assert acq_dict[keys[0]].analysis == name
+def test_load_acqs_unsupported_suffix_raises():
+    exp = ExpManager()
+    with pytest.raises(ValueError, match="not supported"):
+        exp.load_acqs("not_a_real_file.nwb")
 
 
-def test_set_start_end_acqs(olfp_data_scanimage):
-    manager = ExpManager()
-    manager.create_exp(analysis="lfp", file=olfp_data_scanimage)
-    keys = sorted(list(manager.acquisitions["lfp"].keys()))
-    assert manager.start_acq == keys[0]
-    assert manager.end_acq == keys[-1]
-
-    del manager.acquisitions["lfp"][keys[0]]
-    manager._set_start_end_acq()
-    assert manager.start_acq == keys[1]
+def test_add_analyses_extends_config():
+    exp = ExpManager()
+    exp.add_analyses([object])
+    exp.add_analyses([object, object])
+    assert len(exp.analysis_config) == 3
 
 
-def test_del_acq(olfp_data_scanimage):
-    manager = ExpManager()
-    manager.create_exp(analysis="lfp", file=olfp_data_scanimage)
-    keys = sorted(list(manager.acquisitions["lfp"].keys()))
-    manager.delete_acq(exp="lfp", acq=keys[0])
-    assert keys[0] in manager.deleted_acqs["lfp"]
-    assert keys[0] not in manager.acquisitions["lfp"]
-
-
-def test_reset_recent_deleted(olfp_data_scanimage):
-    manager = ExpManager()
-    manager.create_exp(analysis="lfp", file=olfp_data_scanimage)
-    keys = sorted(list(manager.acquisitions["lfp"].keys()))
-
-    manager.delete_acq(exp="lfp", acq=keys[0])
-    manager.reset_recent_deleted_acq(exp="lfp")
-    assert keys[0] not in manager.deleted_acqs["lfp"]
-    assert keys[0] in manager.acquisitions["lfp"]
-
-
-def test_reset_deleted(olfp_data_scanimage):
-    manager = ExpManager()
-    manager.create_exp(analysis="lfp", file=olfp_data_scanimage)
-    keys = sorted(list(manager.acquisitions["lfp"].keys()))
-    del_keys = [keys[0], keys[3]]
-    manager.delete_acq(exp="lfp", acq=del_keys[0])
-    manager.delete_acq(exp="lfp", acq=del_keys[1])
-    manager.reset_deleted_acqs(exp="lfp")
-
-    assert del_keys[0] not in manager.deleted_acqs["lfp"]
-    assert del_keys[0] in manager.acquisitions["lfp"]
-
-    assert del_keys[1] not in manager.deleted_acqs["lfp"]
-    assert del_keys[1] in manager.acquisitions["lfp"]
-
-
-def test_number_of_deleted_acqs(olfp_data_scanimage):
-    manager = ExpManager()
-    manager.create_exp(analysis="lfp", file=olfp_data_scanimage)
-    keys = sorted(list(manager.acquisitions["lfp"].keys()))
-
-    manager.delete_acq(exp="lfp", acq=keys[0])
-    assert manager.num_of_del_acqs() == 1
-
-
-def test_acqs_exist(olfp_data_scanimage):
-    manager = ExpManager()
-    manager.create_exp(analysis="lfp", file=olfp_data_scanimage)
-    assert manager.acqs_exist()
-
-
-def test_acq_exist(olfp_data_scanimage):
-    manager = ExpManager()
-    manager.create_exp(analysis="lfp", file=olfp_data_scanimage)
-    keys = sorted(list(manager.acquisitions["lfp"].keys()))
-    assert manager.acq_exists("lfp", keys[0])
-    assert not manager.acq_exists("lfp", keys[-1] + 1)
+def test_get_all_data_empty_returns_empty_dict():
+    assert ExpManager().get_all_data() == {}

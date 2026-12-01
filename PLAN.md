@@ -71,7 +71,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | ID | Chunk | Depends on | Status |
 |---|---|---|---|
 | C0 | uv toolchain consolidation | — | ✅ 2026-12-01 |
-| C1 | Clear dead tests → green baseline | C0 | ☐ |
+| C1 | Clear dead tests → green baseline | C0 | ✅ 2026-12-01 |
 | C2 | Analysis wiring + registry safety net | C1 | ☐ |
 | C3 | Preprocess fixes + tests | C1 | ☐ |
 | C4 | ExpManager fixes + test rewrite | C2 | ☐ |
@@ -189,6 +189,13 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — C1 ✅ (commit pending owner review)
+- Deleted the 6 dead test modules (BUG-01): `tests/current_clamp_acq_test.py`, `tests/mini_acq_test.py`, `tests/oepsc_acq_test.py`, `tests/lfp_acq_test.py`, `tests/filter_acq_test.py`, `tests/functions/filter_functions_test.py` (superseded in C3). Stale `__pycache__` dirs removed too.
+- Rewrote `tests/exp_manager_test.py` minimally for the current API (BUG-02 gone): default state, `set_callback`, `load_acqs` auto-detect → `ABFLoader` (Path + str, committed ABF fixture), unsupported suffix → `ValueError`, `add_analyses` extends config, `get_all_data()` on empty manager returns `{}`. Deliberately excludes `analyze()`/`get_all_data()` end-to-end and the `add_prepocessor` typo path — those are broken by BUG-05/06 and get tested in the C4 rewrite.
+- Deltas: baseline `1 failed · 11 passed · 6 collection errors · 44 deselected` → **`18 passed · 20 deselected · 0 errors · 0 failures`** (`uv run pytest -m "not network"` and with `--cov` both green). Deselected count dropped 44→20 because the deleted modules held 24 network-marked tests.
+- Surprise: none. One self-inflicted path bug caught by the first run (`parents[1]` vs `parents[0]` for the ABF fixture dir since `exp_manager_test.py` sits directly in `tests/`).
+- Follow-ups: none blocking. Commit `test/C1: ...` left to owner (per session agreement).
 
 ### 2026-12-01 — C0 ✅ (commit pending owner review)
 - pyproject.toml: dev deps consolidated in `[dependency-groups] dev` (ruff>=0.14.9, pytest>=6.0, pytest-cov, mypy); dropped `[project.optional-dependencies].testing` and `tox`. `plotting`/`data` extras kept.
