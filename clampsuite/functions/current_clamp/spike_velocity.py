@@ -20,8 +20,8 @@ def spk_velocity(
 
 def find_all_spk_velocities(
     voltages: np.ndarray, spike_thresholds: np.ndarray, pulse_end: int, fs: float
-) -> dict[str, int | float]:
-    velocity_measures = {}
+) -> dict[str, np.ndarray]:
+    velocity_measures: dict[str, np.ndarray] = {}
     for key in VELOCITY_KEYS:
         if "pos" in key:
             dtype = int

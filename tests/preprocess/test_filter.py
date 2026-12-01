@@ -236,7 +236,9 @@ def test_median_removes_spikes():
 
 def test_median_accepts_float_order():
     data = sine_mix()
-    out = MedianFilter(order=5.0)(data, FS)
+    # order is coerced to int inside MedianFilter.__call__ (C3 fix); the float
+    # input is intentional.
+    out = MedianFilter(order=5.0)(data, FS)  # ty: ignore[invalid-argument-type]
     assert out.shape == data.shape
 
 

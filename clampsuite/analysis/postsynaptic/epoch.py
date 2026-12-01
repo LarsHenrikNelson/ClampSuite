@@ -114,6 +114,7 @@ class PostSynapticEpoch(BaseEpochAnalysis):
         x = []
         y = []
         for value in self._acquisitions.values():
+            assert isinstance(value, PostSynapticAcquisition)
             x_, y_ = value.events()
             x.append(x_)
             y.append(y_)

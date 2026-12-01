@@ -6,11 +6,20 @@ from scipy import signal
 from .curve_fit.psc_fit import _detect_pos_neg, _fit_psc, psc_sexp
 
 
-class Event(TypedDict):
+class _EventCore(TypedDict):
     peak_x: float
     peak_y: float
     amplitude: float
+
+
+class Event(_EventCore, total=False):
+    """PSC event. Keys beyond the core triple are populated only by some of
+    the detection functions, so they are non-total."""
+
     baseline: float
+    start_x: float
+    rise_time: float
+    end_x: float
 
 
 def find_peak_window(
@@ -47,7 +56,7 @@ def _iterative_peak_window(
     baseline_size: float = 10,
     statistic: Literal["max", "mean", "median"] = "mean",
     direction: Literal["positive", "negative"] | None = None,
-) -> Event:
+) -> list[Event]:
     """
     Iteratively finds the peak by taking the max, mean or median within a window of data.
 
@@ -118,7 +127,7 @@ def iterative_peak_prominence(
     height: float,
     prominence: float,
     distance: int,
-) -> Event:
+) -> list[Event]:
     peaks, props = signal.find_peaks(
         y, height=height, prominence=prominence, distance=(distance)
     )

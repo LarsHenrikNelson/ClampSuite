@@ -208,9 +208,9 @@ class NumpyEncoder(json.JSONEncoder):
     json encoder and need to be converted to python types.
     """
 
-    def default(self, obj):
+    def default(self, o):
         if isinstance(
-            obj,
+            o,
             (
                 np.intc,
                 np.intp,
@@ -224,14 +224,14 @@ class NumpyEncoder(json.JSONEncoder):
                 np.uint64,
             ),
         ):
-            return int(obj)
-        elif isinstance(obj, (np.float16, np.float32, np.float64)):
-            return float(obj)
-        elif isinstance(obj, (np.ndarray,)):
-            return obj.tolist()
-        elif isinstance(obj, (Path, PurePath, PurePosixPath, PureWindowsPath)):
-            return str(obj)
-        return json.JSONEncoder.default(self, obj)
+            return int(o)
+        elif isinstance(o, (np.float16, np.float32, np.float64)):
+            return float(o)
+        elif isinstance(o, (np.ndarray,)):
+            return o.tolist()
+        elif isinstance(o, (Path, PurePath, PurePosixPath, PureWindowsPath)):
+            return str(o)
+        return json.JSONEncoder.default(self, o)
 
 
 class NumpyDecoder(json.JSONDecoder):
@@ -251,7 +251,11 @@ class NumpyDecoder(json.JSONDecoder):
             return np.array(obj)
         elif isinstance(obj, (PurePath, PurePosixPath, PureWindowsPath)):
             return str(obj)
-        return json.JSONDecoder.default(self, obj)
+        # json.JSONDecoder has no ``default`` (decoders use ``object_hook``), so
+        # this fallback raises AttributeError if ever reached; it is dead code
+        # for json.load(cls=NumpyDecoder). Kept as-is to preserve behavior —
+        # revisit at C8i.
+        return json.JSONDecoder.default(self, obj)  # ty: ignore[missing-attribute]
 
 
 def load_json_file_legacy(path: str | Path) -> dict:

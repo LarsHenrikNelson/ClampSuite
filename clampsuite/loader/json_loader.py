@@ -123,7 +123,7 @@ class JSONLoader(BaseLoader):
 
     # JSON files round-trip raw parameter dicts, not AcquisitionData
     # objects; revisited with the C8i json_loader round-trip tests.
-    def load_files(  # type: ignore[override]
+    def load_files(  # ty: ignore[incompatible-method-override]
         self, file_paths: Sequence[Path | str]
     ) -> dict[int, dict]:
         nacqs = len(file_paths)

@@ -78,7 +78,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C3 | Preprocess fixes + tests | C1 | ✅ 2026-12-01 |
 | C4 | ExpManager fixes + test rewrite | C2 | ✅ 2026-12-01 |
 | C5 | Ruff bring-up | C1 | ✅ 2026-12-01 |
-| C6 | ty bring-up | C5 | ☐ |
+| C6 | ty bring-up | C5 | ✅ 2026-12-01 |
 | C7 | CI revamp (uv on Actions) | C5, C6 | ☐ |
 | C8a | Tests: functions/current_clamp | C3 | ☐ |
 | C8b | Tests: functions/mspsc + template | C3 | ☐ |
@@ -193,6 +193,23 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — C6 ✅ (commit pending owner review)
+- pyproject.toml: `mypy` dropped from `[dependency-groups] dev` (lock shed mypy, mypy-extensions, typing-extensions, pathspec), `[tool.mypy]` deleted, `ty` added (resolved to ty 0.0.115); `uv sync --group dev` ok. Added `[tool.ty.src]` exclude for the frozen zones — including `clampsuite/__main__.py` per the C5 lesson (spec text omits it). Also excluded `script_example.py` + `script_example.ipynb` (~29 of the 75 initial diagnostics): both still demonstrate the pre-registry ExpManager API (BUG-12, C10 rewrites them) and `matplotlib` is only a `plotting` extra, so its import can't resolve in the dev env; both are commented for re-inclusion at C10.
+- First full run: 75 diagnostics → fixed/silenced to 0. Categories and dispositions:
+  - `tests/exp_manager_test.py`: `seg_type` params typed `Literal["step", "ramp", "other"]` (matches `PulseSegment`/`acq_type`), which let the dead mypy `# type: ignore[arg-type]` be deleted outright.
+  - `tests/preprocess/test_detrend.py`: `assert proc.baseline_ is not None` added before the 5 `np.allclose(proc.baseline_, ...)` uses (narrows `ndarray | None`).
+  - `tests/preprocess/test_filter.py`: `MedianFilter(order=5.0)` float→int coercion test kept, one narrow `# ty: ignore[invalid-argument-type]` (the coercion is the C3-fixed behavior under test).
+  - `tests/loader/acq_data_test.py`: frozen-property violation inside `pytest.raises` silenced with one narrow `# ty: ignore[invalid-assignment]` (the violation is the point of the test).
+  - `functions/current_clamp/spike_velocity.py`: honest signature — `find_all_spk_velocities` returns `dict[str, np.ndarray]` (arrays per key), was mis-annotated `dict[str, int | float]`; local `velocity_measures` annotated. No callers exist yet (C8a will add them).
+  - `functions/evoked_psc.py`: `Event` TypedDict split — required core (`peak_x`/`peak_y`/`amplitude`) + non-total extras (`baseline`/`start_x`/`rise_time`/`end_x`, only some detectors populate them); `_iterative_peak_window` and `iterative_peak_prominence` return `list[Event]` (was `Event` — which also made `iterative_peak_window` iterate the TypedDict's *keys* as `str` upstream of the `i["peak_x"] /= ...` error). No callers outside the module; evoked analysis classes are C2 stubs.
+  - `functions/load_functions.py`: `NumpyEncoder.default` parameter renamed `obj`→`o` to match `JSONEncoder.default` (keyword-compat override; no behavior change). `NumpyDecoder.default`'s fallback `json.JSONDecoder.default(self, obj)` flagged — real latent bug: `JSONDecoder` has no `default` (decoders use `object_hook`), so the line raises AttributeError if ever reached; it's unreachable via `json.load(cls=NumpyDecoder)`. Kept byte-identical with a narrow `# ty: ignore[missing-attribute]` + explanatory comment; revisit at C8i.
+  - `loader/json_loader.py`: mypy `# type: ignore[override]` → `# ty: ignore[incompatible-method-override]` (returns raw parameter dicts, not `AcquisitionData` — still a C8i revisit).
+  - `loader/neo_loader.py`: ty flow-infers neo's unannotated `self.header = None` into awkward unions (`int | list[int] | ndarray | ...` values), so every `file.header["signal_channels"]`/`["nb_segment"]` subscript was flagged. Fixed with `None` guards (same `ValueError("File header is None")` idiom already used in `process_acquisitions`, plus one for `secondary_channel is None` in `process_secondary_channel`) and `np.asarray(...)` wrappers around the subscripted values (runtime no-op on the real ndarrays; `header`/`channels` locals hoisted in `process_acquisitions`).
+  - `analysis/postsynaptic/epoch.py`: `assert isinstance(value, PostSynapticAcquisition)` before `value.events()` (base `_acquisitions` is typed `dict[str | int, BaseAcquisitionAnalysis]`; `events()` exists only on the concrete class).
+- Deltas: **`uv run ty check` → "All checks passed!", exit 0** (done-when). Regression gates all green: `ruff check .` exit 0, `ruff format --check .` 99 files already formatted, offline suite **110 passed · 20 deselected · 0 errors · 0 failures** (unchanged). Stale `.mypy_cache/` deleted.
+- Surprises: `NumpyDecoder.default` latent AttributeError (above) was the only genuine runtime bug the pass surfaced; everything else was annotation drift. Also: ruff's C5-era `[tool.ruff]` header was accidentally consumed during the first pyproject edit (TOML briefly had orphaned keys + duplicate `[dependency-groups]`) — caught by `uv sync` parse error and fixed before any tooling ran.
+- Follow-ups: C8i — resolve the `JSONLoader.load_files` override honestly and decide the fate of `NumpyDecoder.default`; C10 — rewrite `script_example.py`/`.ipynb` to the Registry API and remove them from `[tool.ty.src]` exclude. Commit `refactor/C6: ...` left to owner (per session agreement).
 
 ### 2026-12-01 — C5 ✅ (commit pending owner review)
 - pyproject.toml ruff config: `[tool.ruff] target-version = "py310"`, `select = ["E4", "E7", "E9", "F", "I", "UP"]`, `per-file-ignores` `**/__init__.py = ["F401"]`, `extend-exclude` = frozen zones. Note: ruff's `select` *replaces* the default rule set, so the defaults are spelled out explicitly — a bare `select = ["I", "UP"]` would have silently disabled `F401` and made the per-file-ignores swap meaningless.

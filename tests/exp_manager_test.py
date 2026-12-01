@@ -7,6 +7,7 @@ and ramp sweeps for the current_clamp and chirp analyses.
 """
 
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pytest
@@ -41,7 +42,9 @@ BASELINE_MV = -70.0
 # ---------------------------------------------------------------------------
 
 
-def _segments(pulse_amp: float, seg_type: str = "step") -> list[PulseSegment]:
+def _segments(
+    pulse_amp: float, seg_type: Literal["step", "ramp", "other"] = "step"
+) -> list[PulseSegment]:
     return [
         PulseSegment(0.0, PULSE_START_MS, 0.0),
         PulseSegment(
@@ -98,7 +101,7 @@ def make_acq(
     acq_number: int,
     pulse_amp: float,
     array: np.ndarray,
-    seg_type: str = "step",
+    seg_type: Literal["step", "ramp", "other"] = "step",
     epoch: int = 0,
 ) -> AcquisitionData:
     return AcquisitionData(
@@ -113,7 +116,7 @@ def make_acq(
         _fs=FS,
         time_stamp=0.0,
         pulse_segments=_segments(pulse_amp, seg_type),
-        acq_type=seg_type,  # type: ignore[arg-type]
+        acq_type=seg_type,
         units="mV",
     )
 

@@ -47,7 +47,7 @@ def test_pulse_segment():
 def test_pulse_segment_frozen():
     segment = PulseSegment(100.0, 1.0, -50.0)
     with pytest.raises(dataclasses.FrozenInstanceError):
-        segment.amp = 0.0
+        segment.amp = 0.0  # ty: ignore[invalid-assignment]
 
 
 def test_compat_properties():

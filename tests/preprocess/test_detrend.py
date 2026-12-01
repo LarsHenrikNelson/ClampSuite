@@ -25,6 +25,7 @@ def test_mean_detrend():
     result = proc(data, FS)
     assert result.shape == data.shape
     assert np.allclose(result, np.sin(2 * np.pi * 5 * np.arange(1000) / FS))
+    assert proc.baseline_ is not None
     assert np.allclose(proc.baseline_, 5.0)
 
 
@@ -32,6 +33,7 @@ def test_mean_window():
     data = np.concatenate([np.full(200, 5.0), np.linspace(5.0, 10.0, 800)])
     proc = Mean(start=0, end=100)  # ms -> first 100 samples at fs = 1000
     result = proc(data, FS)
+    assert proc.baseline_ is not None
     assert np.allclose(proc.baseline_, 5.0)
     assert np.allclose(result[:200], 0.0)
 
@@ -41,6 +43,7 @@ def test_median_detrend():
     proc = Median()
     result = proc(data, FS)
     assert np.allclose(result, data - 5.0, atol=1e-6)
+    assert proc.baseline_ is not None
     assert np.allclose(proc.baseline_, 5.0)
 
 
@@ -55,6 +58,7 @@ def test_exp_decay_single():
     proc = ExpDecay(n_decays=1)
     result = proc(data, fs)
     assert result.shape == data.shape
+    assert proc.baseline_ is not None
     assert np.allclose(proc.baseline_[:peak], 0.0)
     assert np.allclose(result[peak:], 0.0, atol=0.1)
 
@@ -81,6 +85,7 @@ def test_polynomial_detrend():
     proc = Polynomial(degree=2)
     result = proc(data, FS)
     assert np.allclose(result, 0.0, atol=1e-6)
+    assert proc.baseline_ is not None
     assert np.allclose(proc.baseline_, data)
 
 

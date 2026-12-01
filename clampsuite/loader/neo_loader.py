@@ -48,7 +48,12 @@ class ABFLoader(BaseLoader):
 
     def process_secondary_channel(self, file: AxonRawIO, segment: int, acq_dict: dict):
         """Find the pulse window from a recorded command channel."""
-        temp = self.load_segment(file, segment, channel_index=self.secondary_channel)
+        channel = self.secondary_channel
+        if channel is None:
+            raise ValueError("Secondary channel is not set")
+        if file.header is None:
+            raise ValueError("File header is None")
+        temp = self.load_segment(file, segment, channel_index=channel)
         abs_tt = np.abs(np.diff(temp))
         ppeaks, _ = signal.find_peaks(abs_tt)
         threshold = np.mean(abs_tt[ppeaks])
@@ -59,7 +64,7 @@ class ABFLoader(BaseLoader):
         else:
             start = 0
             end = int(temp.size)
-        fs = file.header["signal_channels"][self.secondary_channel][2]
+        fs = np.asarray(file.header["signal_channels"])[channel][2]
         acq_dict["pulse_segments"] = [
             PulseSegment(0.0, start / fs * 1000, 0.0, "step"),
             PulseSegment(start / fs * 1000, (end - start) / fs * 1000, 0.0, "step"),
@@ -83,7 +88,9 @@ class ABFLoader(BaseLoader):
         dac_key = next(iter(epoch_info.keys()))
         epochs = epoch_info[dac_key]
         epoch_numbers = sorted(epochs.keys())
-        fs = file.header["signal_channels"][self.main_channel][2]
+        if file.header is None:
+            raise ValueError("File header is None")
+        fs = np.asarray(file.header["signal_channels"])[self.main_channel][2]
         acqs_keys = sorted(acq_dict.keys())
         for sweep, key in enumerate(acqs_keys):
             segments = []
@@ -139,7 +146,9 @@ class ABFLoader(BaseLoader):
         temp_dict: dict[int, dict[str, Any]] = {}
         if file.header is None:
             raise ValueError("File header is None")
-        nacqs = file.header["nb_segment"][0]
+        header = file.header
+        channels = np.asarray(header["signal_channels"])
+        nacqs = np.asarray(header["nb_segment"])[0]
         filename = Path(file.filename).stem
         t = file._axon_info["rec_datetime"]
         time = t.hour * 3600 + t.minute * 60 + t.second
@@ -156,15 +165,15 @@ class ABFLoader(BaseLoader):
             acq_dict["acq_type"] = "other"
             acq_dict["pulse_pattern"] = int(i)
 
-            acq_dict["gain"] = file.header["signal_channels"][self.main_channel][5]
-            acq_dict["offset"] = file.header["signal_channels"][self.main_channel][6]
+            acq_dict["gain"] = channels[self.main_channel][5]
+            acq_dict["offset"] = channels[self.main_channel][6]
             acq_dict["array"] = self.load_segment(
                 file, i, channel_index=self.main_channel, offset=offset
             )
             acq_dict["rc_check_pulse_start_index"] = acq_dict["array"].size
             acq_dict["rc_check_pulse_end_index"] = acq_dict["array"].size
             acq_dict["rc_amp"] = 0
-            acq_dict["_fs"] = file.header["signal_channels"][self.main_channel][2]
+            acq_dict["_fs"] = channels[self.main_channel][2]
             acq_dict["pulse_segments"] = [
                 PulseSegment(
                     0.0,
@@ -188,7 +197,9 @@ class ABFLoader(BaseLoader):
         output_dict = {}
         for file in data_files:
             self.cycle_count += 1
-            nchans = len(file.header["signal_channels"])
+            if file.header is None:
+                raise ValueError("File header is None")
+            nchans = len(np.asarray(file.header["signal_channels"]))
             if nchans > 1 and self.nchannels > 1:
                 self.secondary_channel = 1
             temp = self.process_acquisitions(file)
