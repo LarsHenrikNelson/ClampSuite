@@ -13,7 +13,7 @@
 | Item | Value |
 |---|---|
 | Package | `clampsuite` (repo: ClampSuite) |
-| Version | `0.1.0` in `clampsuite/__init__.py` (README/CHANGELOG still stale — CHUNK-10) |
+| Version | `0.1.0` in `clampsuite/__init__.py` (PyPI latest is **0.0.4** — 0.1.0 never published, no collision; README/CHANGELOG still stale — CHUNK-10; versioning decision 2026-12-01) |
 | Architecture | 3 tiers: `functions/` (pure computation) → class tier (`loader/`, `preprocess/`, `analysis/`, `manager/`, `output/`) → `gui/` (PySide6) |
 | Registries | `AnalysisRegistry` (`clampsuite/analysis/registry.py`), `PreprocessorRegistry` (`clampsuite/preprocess/base.py`) — dataclass-config driven, keys like `"current_clamp"`, `"chirp"` |
 | Loaders | `ScanImageLoader` (.mat), `JSONLoader` (.json), `ABFLoader` (.abf via neo) |
@@ -53,6 +53,8 @@
 | 2026-11-30 | PySide6 stays a hard dependency | Keeps `python -m clampsuite` launching; extras split optional later |
 | 2026-11-30 | Delivery in byte-sized chunks | One chunk = one Cline session = one commit |
 | 2026-12-01 | Type checker is `ty` (Astral), not mypy | Owner preference; C6 rewritten for ty. mypy mentions in the C0/C3 specs and session log are historical records, not targets |
+| 2026-12-01 | GUI extraction to a separate `clampsuitegui` package BEFORE v0.1.0 | PyPI tops out at 0.0.4 and dev_ref was never merged/released, so the first modernized release can be GUI-free; import graph verified one-directional (GUI→core only; nothing in tested core imports `gui`/`acq`/`final_analysis` — only `__main__.py`, which moves too). Removes all three frozen zones + PySide6/pyqtgraph from core. Supersedes the 2026-11-30 "PySide6 stays a hard dependency" row |
+| 2026-12-01 | Versioning = plain SemVer; dev_ref releases as `0.1.0` | `0.1.0` was never published, so no collision; 0.0.4 → 0.1.0 correctly signals the breaking overhaul (ExpManager API, filters→Preprocessors, acq→analysis, GUI moved out). The orphaned 0.0.5 CHANGELOG section folds into 0.1.0; `__init__.py` stays the single version source (BUG-10 resolves to that number). Post-release: breaking changes bump MINOR; never reuse/release numbers twice |
 
 
 ## 4. Command reference
@@ -91,7 +93,8 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8i | Tests: json_loader round-trip; scanimage audit | C4 | ☐ |
 | C8j | Tests: output/write_to_atf | — | ☐ |
 | C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
-| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 | ☐ |
+| C9a | GUI extraction → `clampsuitegui` | C6 | ☐ |
+| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8, C9a | ☐ |
 
 ## 6. Chunk specifications
 
@@ -164,9 +167,18 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 - Port the old GIN-corpus tests (msn_current_clamp, msn_mepsc, msn_olfp, msn_oepsc, paired_pulse) to the new analysis classes under the existing `network` marker; run as the scheduled CI job from C7.
 **Done when:** `uv run pytest -m network` green for ported tests (network access required).
 
+### C9a — GUI extraction → `clampsuitegui`
+**Goal:** core v0.1.0 ships GUI-free; all three frozen zones leave the repo (per 2026-12-01 decision).
+- Create the new repo/package `clampsuitegui` (fresh history; README notes it was extracted from ClampSuite): moves `clampsuite/gui/**` → `clampsuitegui/gui/**`, plus `clampsuite/acq/**`, `clampsuite/final_analysis/**`, `clampsuite/__main__.py`, `clampsuite/resources.py`, `icons/`, `resources.qrc` (re-generate `resources.py` there). Own entry point `clampsuitegui = clampsuitegui.__main__:main`; deps `clampsuite>=0.1.0,<0.2`, PySide6, pyqtgraph (+ core deps arrive transitively); version starts at `0.1.0` in lockstep with core. Its own minimal CI: ruff + an import smoke test with `QT_QPA_PLATFORM=offscreen`.
+- Core `pyproject.toml`: drop `PySide6` + `pyqtgraph` from `dependencies`; delete `[project.gui-scripts]`; `uv lock`.
+- Core config cleanup: remove `clampsuite/gui/**`, `clampsuite/__main__.py`, `clampsuite/resources.py`, `clampsuite/acq/**`, `clampsuite/final_analysis/**` from `[tool.ruff] extend-exclude`, `[tool.ty.src] exclude`, and `[tool.coverage.run] omit` (keep the `script_example` exclusions until C10 rewrites them).
+- Delete the moved files from this repo. Verify `uv run python -c "import clampsuite"`, the full offline suite, ruff, and ty are still green — the gates now cover MORE code (former frozen zones are gone, not excluded), so a red gate means real fallout, which must be fixed.
+- The C0–C8j test suite is untouched: no chunk ever imported the frozen zones.
+**Done when:** offline suite green; `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check` exit 0; `uv run python -c "import clampsuite"` ok; the `clampsuitegui` package imports with `QT_QPA_PLATFORM=offscreen` in its own venv.
+
 ### C10 — Release hygiene
-- Author `CHANGELOG.md` 0.1.0 incl. **Breaking changes** (ExpManager API, filters→Preprocessors, acq classes→analysis classes).
-- Sync version strings: fix `docs/source/conf.py` double `release` assignment; minimal README refresh (version, uv quickstart, branch, `python -m clampsuite` typo); rewrite `script_example.py` to the Registry API.
+- Author `CHANGELOG.md` 0.1.0 incl. **Breaking changes** (ExpManager API, filters→Preprocessors, acq classes→analysis classes, GUI → separate `clampsuitegui` package; `python -m clampsuite` gone); fold the never-released 0.0.5 section into 0.1.0. Sync version strings to `0.1.0` everywhere (BUG-10 resolution) — this is the first release after published 0.0.4 (2024-03).
+- Sync version strings: fix `docs/source/conf.py` double `release` assignment; minimal README refresh (version, uv quickstart, branch; remove the `python -m clampsuite` install/run line — the GUI lives in `clampsuitegui` after C9a); rewrite `script_example.py` to the Registry API.
 - Branches: retire `develop` + `dev_alt`; merge `dev_ref`→`main`; tag `v0.1.0`.
 - Packaging sanity: `uv build`; install the wheel in a fresh venv; run the offline suite against it.
 **Done when:** green CI on `main` with tag `v0.1.0`.
@@ -193,6 +205,13 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — PLAN amendment: GUI extraction before v0.1.0 + versioning decision (no chunk executed)
+- Owner requests: (a) move the GUI out of the package into a separate `clampsuitegui` package, and (b) sort out versioning before the release — both now to happen BEFORE v0.1.0 rather than after (supersedes the previous session's "split after v0.1.0" recommendation).
+- Evidence gathered: PyPI publishes only 0.0.1 / 0.0.2 / 0.0.4 (latest 0.0.4, wheel, 2024-03-22, `requires_python>=3.9`); git tags `v0.0.2`/`v0.0.4` on `main` match. The 0.0.5 CHANGELOG section and dev_ref's `__version__ = "0.1.0"` were never released — so `0.1.0` is collision-free on PyPI. Import-graph check re-confirmed the dependency is one-directional (GUI→core only; nothing in the tested core imports `gui`/`acq`/`final_analysis` — only `__main__.py`, which moves too).
+- Recorded: two decision-log rows (GUI extraction pre-release, superseding the 2026-11-30 PySide6-hard-dep row; versioning = SemVer, dev_ref = `0.1.0`, 0.0.5 folds into 0.1.0, `__init__.py` is the single version source). New chunk **C9a** (GUI extraction → `clampsuitegui`, dep C6) added to the board between C9 and C10 with a full spec; C10 depends on it and its CHANGELOG bullet now folds in the orphaned 0.0.5 section and lists the GUI move as a breaking change. §1 version row updated with the PyPI facts.
+- Sequencing rationale: extraction slots after the C8 testing chunks so the in-flight coverage build-out is not disturbed (C8a–j never touch the frozen zones), but before C10 so v0.1.0 ships clean, GUI-free, with the README/CHANGELOG written exactly once.
+- No code touched this session. The first pending non-✅ chunk remains **C8a**. Commit `chore/PLAN: ...` left to owner (per session agreement).
 
 ### 2026-12-01 — C7 ✅ (commit pending owner review)
 - Replaced `.github/workflows/develop.yml` + `main.yml` with a single `ci.yml` (BUG-09): `--exit-zero` lint gone (lint can now fail), stale `ref: develop` pin gone, pip → uv-only (`astral-sh/setup-uv@v10` + `uv sync --group dev` against the committed `uv.lock`), ty type check added (per the 2026-12-01 decision), Python matrix 3.10–3.14 (was 3.10–3.12), offline suite runs with coverage (`uv run pytest -m "not network" --cov=clampsuite --cov-report=term-missing`). Triggers: push + PR to **`dev_ref`** per the spec, plus **`main`** as a superset so C10's "green CI on main" gate works without another CI edit; also `workflow_dispatch`. `permissions: contents: read`, `concurrency` cancel-in-progress per ref, `fail-fast: false` on the test matrix.
