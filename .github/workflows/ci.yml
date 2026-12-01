@@ -1,0 +1,83 @@
+# CI for the branch actually being worked on (dev_ref) and for main.
+#
+# Replaces the old develop.yml + main.yml (BUG-09): no `ruff --exit-zero`
+# (lint can fail), no stale `ref: develop` pin, uv-only toolchain instead of
+# pip, ty type check added, Python matrix extended 3.10-3.14 with a Windows
+# leg, and coverage reported on the offline suite.
+#
+# GIN network tests are NOT part of the PR gate — see network.yml
+# (scheduled, with the GIN download cache).
+name: CI
+
+on:
+  push:
+    branches: [dev_ref, main]
+  pull_request:
+    branches: [dev_ref, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      # Directory-walk form, per the C5 session log: ruff checks files passed
+      # explicitly on the CLI even when excluded, so a file-targeted check
+      # would trip over frozen-zone files. The gate must be `ruff check .`.
+      - name: Ruff check
+        run: uv run ruff check .
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: ty check
+        run: uv run ty check
+
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:
+          # One Windows leg: catches path/OS-specific breakage without
+          # doubling the whole matrix.
+          - os: windows-latest
+            python-version: "3.14"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: Offline tests with coverage
+        run: uv run pytest -m "not network" --cov=clampsuite --cov-report=term-missing

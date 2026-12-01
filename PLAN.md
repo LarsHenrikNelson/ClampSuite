@@ -79,7 +79,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C4 | ExpManager fixes + test rewrite | C2 | ✅ 2026-12-01 |
 | C5 | Ruff bring-up | C1 | ✅ 2026-12-01 |
 | C6 | ty bring-up | C5 | ✅ 2026-12-01 |
-| C7 | CI revamp (uv on Actions) | C5, C6 | ☐ |
+| C7 | CI revamp (uv on Actions) | C5, C6 | ✅ 2026-12-01 |
 | C8a | Tests: functions/current_clamp | C3 | ☐ |
 | C8b | Tests: functions/mspsc + template | C3 | ☐ |
 | C8c | Tests: functions/curve_fit | C3 | ☐ |
@@ -193,6 +193,16 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-01 — C7 ✅ (commit pending owner review)
+- Replaced `.github/workflows/develop.yml` + `main.yml` with a single `ci.yml` (BUG-09): `--exit-zero` lint gone (lint can now fail), stale `ref: develop` pin gone, pip → uv-only (`astral-sh/setup-uv@v10` + `uv sync --group dev` against the committed `uv.lock`), ty type check added (per the 2026-12-01 decision), Python matrix 3.10–3.14 (was 3.10–3.12), offline suite runs with coverage (`uv run pytest -m "not network" --cov=clampsuite --cov-report=term-missing`). Triggers: push + PR to **`dev_ref`** per the spec, plus **`main`** as a superset so C10's "green CI on main" gate works without another CI edit; also `workflow_dispatch`. `permissions: contents: read`, `concurrency` cancel-in-progress per ref, `fail-fast: false` on the test matrix.
+- Test matrix shape: ubuntu × 3.10–3.14 plus one windows leg (`windows-latest` + 3.14) — the "ubuntu + one windows leg" spec; the Windows leg catches path/OS-specific breakage without doubling the matrix.
+- Lint job runs `uv run ruff check .` in the **directory-walk form** per the C5 session-log lesson (file-targeted ruff checks bypass `extend-exclude` and would trip over frozen-zone files) + `uv run ruff format --check .`; separate `typecheck` job runs `uv run ty check` (frozen zones excluded via `[tool.ty.src]`).
+- New `network.yml` splits the GIN job out of the PR gate ("optional/scheduled"): weekly cron Mondays 06:00 UTC (carried over from old develop.yml) + `workflow_dispatch`; checkout pinned `ref: dev_ref` (same pattern as the old scheduled job's `ref: develop`, now pointed at the active branch); the existing `actions/cache@v4` `~/.clampsuite` GIN cache and its `clampsuite-test-data-*` key (hashed on `tests/data_downloads.py`) kept verbatim; runs `uv run pytest -m network` (the 20 remaining network-marked scanimage-loader tests, to be ported at C9). Note: GitHub runs scheduled workflows from the **default branch's** copy of the file (`main`), so the cron goes live once `main` carries it (C10 merge at the latest); until then it's manual-dispatch only.
+- setup-uv v10 note: its auto-cache disable for sensitive events applies to `pull_request_target`/`workflow_run`/`release` only — none of our triggers — but `enable-cache: true` is set explicitly anyway.
+- Validation: both YAML files parse (`yaml.safe_load`); every command CI runs was executed locally on this machine and exited 0 — `ruff check .`, `ruff format --check .` (99 files already formatted), `ty check` ("All checks passed!"), offline suite **110 passed · 20 deselected · 0 errors · 0 failures** with the coverage report (TOTAL 53%). The done-when ("PR to dev_ref runs all jobs green") can only be fully confirmed after the owner pushes and opens a PR — Actions cannot be exercised from here.
+- Observation: the coverage report shows `clampsuite/__main__.py` at 0% — it's in the frozen table (§2) but C0's `[tool.coverage.run] omit` (and its spec) lists only gui/acq/final_analysis/resources.py. Harmless today (no `--cov-fail-under` yet); suggest adding it to the omit list in the first C8 chunk when floors get enforced.
+- Follow-ups: C9 — port/verify the network tests under the scheduled job; C10 — after the merge to main the cron activates and the `dev_ref` pin in network.yml should be re-checked (main == dev_ref content at that point). Commit `ci/C7: ...` left to owner (per session agreement).
 
 ### 2026-12-01 — C6 ✅ (commit pending owner review)
 - pyproject.toml: `mypy` dropped from `[dependency-groups] dev` (lock shed mypy, mypy-extensions, typing-extensions, pathspec), `[tool.mypy]` deleted, `ty` added (resolved to ty 0.0.115); `uv sync --group dev` ok. Added `[tool.ty.src]` exclude for the frozen zones — including `clampsuite/__main__.py` per the C5 lesson (spec text omits it). Also excluded `script_example.py` + `script_example.ipynb` (~29 of the 75 initial diagnostics): both still demonstrate the pre-registry ExpManager API (BUG-12, C10 rewrites them) and `matplotlib` is only a `plotting` extra, so its import can't resolve in the dev env; both are commented for re-inclusion at C10.

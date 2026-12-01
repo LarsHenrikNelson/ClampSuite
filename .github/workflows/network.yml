@@ -1,0 +1,45 @@
+# GIN-corpus tests (pytest -m network). These download test data from the GIN
+# server, so they are kept out of the PR gate and run on a weekly schedule
+# (plus manual dispatch) with the pre-existing ~/.clampsuite download cache.
+#
+# Checked out from dev_ref (the active dev branch), mirroring the old
+# scheduled develop.yml which pinned `ref: develop` — the point is to test
+# the branch actually being worked on (C7 goal).
+name: Network tests (GIN)
+
+on:
+  schedule:
+    # Mondays 06:00 UTC — carried over from the old develop.yml.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  network-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev_ref
+      - name: Cache GIN test data
+        uses: actions/cache@v4
+        with:
+          path: ~/.clampsuite
+          key: clampsuite-test-data-${{ runner.os }}-${{ hashFiles('tests/data_downloads.py') }}
+          restore-keys: |
+            clampsuite-test-data-${{ runner.os }}-
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: Run network tests
+        run: uv run pytest -m network
