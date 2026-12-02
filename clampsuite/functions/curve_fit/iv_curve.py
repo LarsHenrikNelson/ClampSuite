@@ -20,7 +20,7 @@ def fit_iv(
     start: float | None = None,
     end: float | None = None,
     rectify: bool = False,
-) -> NamedTuple:
+) -> IVCurveOutput:
     if start is None:
         start = current.min()
     if end is None:

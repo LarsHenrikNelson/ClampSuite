@@ -12,6 +12,14 @@ class LogCurveFit(NamedTuple):
 
 
 class Log(CurveFitBase):
+    """Logarithmic model ``vscale * log(x - xshift) + offset``.
+
+    ``xshift`` is bounded above by ``min(x) - 1e-6`` so the log argument
+    stays positive for every sample. The initial guess places it strictly
+    inside that bound, which keeps an ``x`` grid containing 0 away from the
+    ``log(0)`` singularity (a negative ``xshift`` is allowed).
+    """
+
     @staticmethod
     def _fit_function(  # type: ignore[override]
         x: np.ndarray, vscale: float, offset: float = 0.0, xshift: float = 0.0
@@ -36,7 +44,11 @@ class Log(CurveFitBase):
             numerator = ymax - ymin
         divisor = max(np.abs(xmax - xmin), 1)
         vscale_est = numerator / max(np.log(divisor), 1)
-        p0 = [vscale_est, offset_est, 0]
+        # Strictly inside the `xshift` upper bound: seeding it at 0 would
+        # evaluate `log(0)` on grids that start at 0 and fail the fit before
+        # the optimizer runs.
+        xshift_est = xmin - max((xmax - xmin) / 10.0, 1e-5)
+        p0 = [vscale_est, offset_est, xshift_est]
         return p0
 
     def _create_nan_result(self):

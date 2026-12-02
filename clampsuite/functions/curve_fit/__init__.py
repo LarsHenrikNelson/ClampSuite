@@ -7,4 +7,5 @@ from .decay_fit import (
 )
 from .iv_curve import fit_iv, linear
 from .log_fit import Log
+from .power_law import PowerLaw
 from .sigmoid_fit import Sigmoid

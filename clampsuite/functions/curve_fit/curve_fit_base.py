@@ -13,7 +13,7 @@ class ModelMetrics(NamedTuple):
     residuals: np.ndarray = np.array([])
     parameter_uncertainties: np.ndarray = np.array([])
     correlation_matrix: np.ndarray = np.array([])
-    fim: float = np.nan
+    condition_number: float = np.nan
 
 
 class CurveFitBase(ABC, Generic[T]):
@@ -51,15 +51,23 @@ class CurveFitBase(ABC, Generic[T]):
         return None
 
     def predict(self, x: np.ndarray) -> np.ndarray:
-        if self._params is None:
-            raise ValueError("Must call fit() before predict()")
+        # `_params` is always a (NaN-filled) namedtuple, never None, so a
+        # not-yet-run or failed fit is tracked by `_fit_success`: without a
+        # successful fit there are no valid parameters to predict with.
+        if not self._fit_success:
+            raise ValueError(
+                "Must call fit() before predict() and the fit must succeed"
+            )
         return self._fit_function(x, *self._params)
 
     def fit(
         self,
         x: np.ndarray,
         y: np.ndarray,
-        bounds: tuple[list, list] | tuple[np.ndarray, np.ndarray] | None = None,
+        bounds: tuple[list, list]
+        | tuple[np.ndarray, np.ndarray]
+        | tuple[float, float]
+        | None = None,
         **kwargs,
     ):
         y = np.asarray(y)
@@ -73,6 +81,11 @@ class CurveFitBase(ABC, Generic[T]):
             p0 = self._get_initial_params(x, y)
             if bounds is None:
                 bounds = self._get_bounds(x, y)
+            if bounds is None:
+                # scipy's curve_fit rejects an explicit `bounds=None`
+                # (prepare_bounds iterates it); its signature default is
+                # the unbounded box, so fall back to that.
+                bounds = (-np.inf, np.inf)
 
             popt, pcov = curve_fit(
                 self._fit_function, x, y, p0=p0, bounds=bounds, **kwargs
@@ -99,21 +112,21 @@ class CurveFitBase(ABC, Generic[T]):
         if self._pcov is None:
             raise ValueError("Must call fit() before compute_model_metrics()")
         else:
-            chisq = self._reduced_chisq(self._pcov, x, y)
+            chisq = self._reduced_chisq(len(self._params), x, y)
             uncertain = self._parameter_uncertainties(self._params, self._pcov)
             residuals = self._residuals(x, y)
             r2 = self._r_squared(x, y)
             correlate = self._correlation(self._pcov)
-            fim = self._fim(self._pcov)
+            condition = self._condition_number(self._pcov)
             self._model_metrics = ModelMetrics(
-                chisq, r2, residuals, uncertain, correlate, fim
+                chisq, r2, residuals, uncertain, correlate, condition
             )
 
-    def _reduced_chisq(self, popt: tuple, x: np.ndarray, y: np.ndarray) -> float:
+    def _reduced_chisq(self, n_params: int, x: np.ndarray, y: np.ndarray) -> float:
         y_fit = self.predict(x)
         resid = y - y_fit
         chi_sq = np.sum(resid**2)
-        dof = len(y) - len(popt)
+        dof = len(y) - n_params
         return chi_sq / dof
 
     def _parameter_uncertainties(self, popt, pcov) -> np.ndarray:
@@ -137,5 +150,7 @@ class CurveFitBase(ABC, Generic[T]):
         y_fit = self.predict(x)
         return y - y_fit
 
-    def _fim(self, pcov) -> float:
+    def _condition_number(self, pcov) -> float:
+        # Condition number of the covariance matrix; the field used to be
+        # misnamed `fim` (it is not a Fisher information matrix).
         return np.linalg.cond(pcov)

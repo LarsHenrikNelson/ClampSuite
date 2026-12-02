@@ -85,6 +85,10 @@ def estimate_decay(
     """Estimates the single exponential decay. Signal is expected to decay to zero and
     the first sample is assumed to be amplitude of the event.
 
+    Positive-going events are internally flipped, so the returned y value is
+    in the flipped (negative) frame for them; callers that need the raw data
+    frame must mirror it back (see ``PostsynapticEvent.estimate_decay``).
+
     Parameters
     ----------
     event_array : np.ndarray
@@ -100,15 +104,15 @@ def estimate_decay(
     return_to_baseline = np.where(
         np.abs(event_array) <= (np.abs(event_array[0]) * 0.25)
     )[0]
+    # A non-empty `return_to_baseline` implies a non-empty event array, so
+    # there is no separate empty-array branch here (empty arrays raise on
+    # the `.max()` reduction above).
     if return_to_baseline.size == 0:
         est_tau_index = np.nan
         est_tau_y = np.nan
-    elif event_array.size > 0:
+    else:
         decay_y = event_array[: return_to_baseline[0]]
         decay_x = np.arange(return_to_baseline[0])
         est_tau_y = (decay_y[0]) * (1 / np.exp(1))
         est_tau_index = np.interp(est_tau_y, decay_y, decay_x)
-    else:
-        est_tau_index = np.nan
-        est_tau_y = np.nan
     return est_tau_y, est_tau_index
