@@ -222,6 +222,11 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
+### 2026-12-02 — Out-of-band CI fix: setup-uv SHA pin ✅ (commit pending owner review)
+- Owner request between chunks (C7/BUG-09 follow-up — NOT a chunk; C8d still next): all workflows failed at job setup because `astral-sh/setup-uv@v10` no longer resolves. setup-uv publishes only immutable `v10.x.y` release tags (no bare `v10` tag), so `uses: astral-sh/setup-uv@v10` fails with "unable to resolve action" before any step runs; Astral's README now shows a full-commit-SHA pin instead of a version tag.
+- Fix: all four `uses:` references (`ci.yml` lint/typecheck/test jobs + `network.yml` network-tests job) pinned to `2a39bcff78b189a5800d31cfcf0205c7a3e8381e` (= v10.4.1, the SHA in Astral's current README example) with the trailing `# v10.4.1` version comment; a pin-policy note added to each workflow's header comment. No other workflow changes.
+- Validation: both YAMLs parse (`yaml.safe_load` via uv); real proof lands with the next push/PR Actions run. Historical `@v10` mentions in the C7 spec/session log left as-is (historical records, not targets).
+
 ### 2026-12-02 — C8c ✅ (commit pending owner review)
 - Scope decisions from the owner during planning: `Log` stays (owner has plans for it), `PowerLaw` stays as an in-progress model to "get working", the zero-caller `psc_fit.template`/`psc_template` are removed, and all probe-pass defects are fixed in-session. Probe pass (synthetic recovery + failure paths + scipy 1.16.3 behavior checks) ran before any code/test edits; baseline was 217 passed / TOTAL 65 % with curve_fit at 0–97 %.
 - Fixes (confined to `functions/curve_fit/**`):
