@@ -28,6 +28,13 @@ def fit_iv(
     indices = (current >= start) & (current <= end)
     current = current[indices]
     voltage = voltage[indices]
+    if current.size == 0:
+        # Empty selection: return the all-NaN fit instead of letting scipy
+        # decide. Its empty-input behavior changed across versions (scipy
+        # < 1.16 raises ValueError; scipy >= 1.16 emits SmallSampleWarning
+        # and returns NaN), while fit_iv's documented contract is an
+        # all-NaN output rather than an exception.
+        return IVCurveOutput(np.nan, np.nan, np.nan)
     if rectify:
         current = np.abs(current)
         voltage = np.abs(voltage)

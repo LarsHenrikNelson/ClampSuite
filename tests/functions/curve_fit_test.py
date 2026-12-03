@@ -496,13 +496,14 @@ def test_fit_iv_rectify_fits_the_absolute_fold():
 
 
 def test_fit_iv_empty_selection_returns_nan_output():
-    # scipy's linregress warns (SmallSampleWarning) and returns NaN for
-    # <2 samples; fit_iv passes that through as an all-NaN output instead
-    # of raising.
+    # An empty selection yields the all-NaN fit instead of raising. fit_iv
+    # guards the empty selection itself because scipy's empty-input
+    # behavior differs by version (scipy < 1.16 raises ValueError; scipy
+    # >= 1.16 emits SmallSampleWarning and returns NaN), so only the NaN
+    # contract is pinned here, not the version-dependent warning.
     current = np.linspace(-400.0, 400.0, 9)
     voltage = 0.05 * current + 10.0
-    with pytest.warns(RuntimeWarning):
-        result = fit_iv(current, voltage, start=10000.0, end=20000.0)
+    result = fit_iv(current, voltage, start=10000.0, end=20000.0)
     assert np.isnan(result.membrane_resistance)
     assert np.isnan(result.slope)
     assert np.isnan(result.intercept)
