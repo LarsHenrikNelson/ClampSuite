@@ -7,7 +7,7 @@
 ## Installation for Anaconda
 1. Install an [Anaconda](https://www.anaconda.com/download/) or [Miniconda](https://docs.conda.io/en/latest/miniconda.html) distribution of Python and your operating system. Note you will need to use an anaconda prompt if you did not add anaconda to the path.
 2. Open an anaconda prompt / command prompt with `conda` for **python 3** in the path
-3. Create a new environment with `conda create --name clampsuite python=3.10`.
+3. Create a new environment with `conda create --name clampsuite python=3.11`.
 4. To activate this new environment, run `conda activate clampsuite`
 5. Anaconda has an experimental option for [pip interoperability](https://docs.conda.io/projects/conda/en/latest/user-guide/configuration/pip-interoperability.html) that makes it easier to install packages using pip.
 6. To install run `pip install git+https://github.com/LarsHenrikNelson/Clampsuite.git` for the stable branch (main) or `pip install git+https://github.com/LarsHenrikNelson/Clampsuite.git@develop` for the development branch.

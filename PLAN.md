@@ -19,7 +19,7 @@
 | Loaders | `ScanImageLoader` (.mat), `JSONLoader` (.json), `ABFLoader` (.abf via neo) |
 | Data container | `AcquisitionData` + `PulseSegment` (`clampsuite/loader/acquisition_data.py`) |
 | Toolchain | **uv only** (`uv run ...`); `pyproject.toml` is the single source of truth |
-| Python | `>=3.10` (dev env 3.14.1); numpy pinned `<2.4` |
+| Python | `>=3.11` (dev env 3.14.1); numpy pinned `<2.4` |
 | Test data | Committed ABF fixtures in `tests/data/abf/` (offline); ScanImage corpora from GIN (marker `network`) |
 | Branches | `dev_ref` = ACTIVE dev. `develop` (+95 vs main, 190 behind dev_ref) and `dev_alt` are STALE — removed in CHUNK-10 |
 
@@ -222,6 +222,18 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-03 — Out-of-band CI fix: Python floor 3.10 → 3.11 consistency sweep ✅ (commit pending owner review)
+- Owner request between chunks (C7 follow-up — NOT a chunk; C8d still next): the owner bumped `requires-python` to `>=3.11` and reworked the CI matrix after noticing the 3.10 legs run an EOL interpreter; asked for a consistency sweep across the package.
+- Fixes:
+  - `pyproject.toml`: `[tool.ruff] target-version = "py310"` → `"py311"` (ruff was still linting for 3.10 compatibility).
+  - `uv.lock` re-locked under `requires-python = ">=3.11"`: the py<3.11 resolution forks die — numpy 2.2.6 and scipy 1.15.3 removed (the scipy 1.15.3 fork was the BUG-26 `python_full_version < '3.11'` pain), and the `exceptiongroup`/`typing-extensions` backports drop out of the lock entirely. Resolution for ≥3.11 is unchanged (numpy 2.3.5 / scipy 1.16.3), so the dev env and every non-3.10 CI leg run the same versions as before.
+  - `.github/workflows/ci.yml`: the owner's `"3.15a"` matrix entry was broken either way — `uv python list '3.15a'` matches nothing under uv 0.13.8 while `'3.15'` resolves to `cpython-3.15.2`, so an alpha-suffixed spec fails at setup or pins a stale alpha. Corrected to `"3.15"`, then — per owner decision below — 3.15 dropped from the matrix entirely; header comment updated to the real matrix shape, and a comment documents the 3.15 omission rationale so it is not blindly re-added.
+  - `README.md`: conda quickstart `python=3.10` → `python=3.11` (minimal touch; the full README refresh stays in C10). PLAN §1 boot-context Python row updated to `>=3.11`.
+- Python 3.15 CI-leg investigation (probe: `uv pip install --dry-run --no-build --python-version 3.15 --python-platform x86_64-unknown-linux-gnu`): every compiled dep in the lock ships wheels only up to cp314 (numpy 2.3.5, scipy 1.16.3, pandas 2.3.3, PyYAML 6.0.3, KDEpy 1.1.12), so a 3.15 leg must source-build five packages (numpy 2.3.5 predates 3.15 and its C API compat is doubtful). Even with all pins lifted the leg stays wheel-broken: **KDEpy 1.1.12 is the newest release and has no cp315 wheel at all**; the wheel-capable alternatives (numpy 2.5.5, scipy 1.18.1, pandas 3.1.2, PyYAML 6.0.4) would give the 3.15 leg a materially different dependency set (pandas 3.x; crosses the `numpy<2.4` pin). Owner decision: **drop 3.15 from the matrix for now** (3.11–3.14 + Windows 3.14), revisit when KDEpy ships cp315 wheels — `requires-python` stays `>=3.11`, so 3.15 users are not excluded, CI just does not test it yet.
+- ty follow-up surfaced by the sweep: raising the target to 3.11 produced one new diagnostic — `functions/current_clamp/spike_velocity.py::spk_velocity` returned `np.argmin`/`np.argmax` results (numpy `signedinteger`) where the annotation promises `tuple[int, float, int, float]`. Fixed by converting the two positions to `int(...)` (honest types; the caller stores them into analysis variables; the C8a test pins only value ranges, not dtypes). No behavior change.
+- Deltas: **269 passed · 20 deselected · 0 errors · 0 failures**; warnings stay at 7; coverage TOTAL 69 % unchanged. Gates: `uv sync --group dev` ok, `uv run python -c "import clampsuite"` ok, `ruff check .` ✅, `ruff format --check .` ✅ (103 files), `ty check` ✅. Real matrix proof lands with the next push/PR Actions run.
+- Follow-ups: when KDEpy ships cp315 wheels — re-add the 3.15 matrix leg and revisit the `numpy<2.4` pin in the same change (probe the full dev sync for 3.15 before landing it). Commit left to owner (per session agreement).
 
 ### 2026-12-02 — Out-of-band CI fix: CI-matrix portability of two tests ✅ (commit pending owner review)
 - Owner request between chunks (C7 follow-up — NOT a chunk; C8d still next): the first fully working CI run (46979719513 on `eef7114`, post setup-uv SHA pin) failed all five Ubuntu test legs while windows-3.14/lint/typecheck passed, on exactly two tests: `test_fit_iv_empty_selection_returns_nan_output` ("DID NOT WARN. No warnings of type (<class 'RuntimeWarning'>)...") and `test_remez_highpass` (remez convergence failure).
