@@ -29,6 +29,14 @@ def find_peak_window(
     window_end,
     statistic: Literal["max", "mean", "median"] = "mean",
 ):
+    """Peak y value (and x coordinate) within one window of the trace.
+
+    For ``statistic="max"`` the peak is the window maximum (``positive``)
+    or minimum (``negative``) and ``peak_x`` the matching sample index;
+    for ``mean``/``median`` it is the window statistic and ``peak_x`` the
+    window midpoint.  Unknown statistics or directions raise
+    ``ValueError``.
+    """
     if statistic == "max":
         if peak_direction == "positive":
             peak_y = np.max(array[window_start:window_end])
@@ -36,6 +44,8 @@ def find_peak_window(
         elif peak_direction == "negative":
             peak_y = np.min(array[window_start:window_end])
             peak_x = np.argmin(array[window_start:window_end]) + window_start
+        else:
+            raise ValueError("Direction not recognized, must be positive or negative")
     else:
         if statistic == "mean":
             peak_y = np.mean(array[window_start:window_end])
@@ -58,19 +68,29 @@ def _iterative_peak_window(
     direction: Literal["positive", "negative"] | None = None,
 ) -> list[Event]:
     """
-    Iteratively finds the peak by taking the max, mean or median within a window of data.
+    Iteratively finds the peak by taking the max, mean or median within a
+    window of data.
 
     Args:
         y (np.ndarray): Acquisition data.
-        pulse_starts (np.nadarray): Start of pulses in milliseconds.
+        pulse_starts (np.ndarray): Start of pulses in milliseconds.
         window_starts (np.ndarray): Start of windows in milliseconds.
         window_ends (np.ndarray): End of windows in milliseconds.
         sample_rate (float): Sample rate of data.
-        baseline_size (float, optional): Size of the baseline before the peak. Defaults to 10.
-        statistic (Literal[&quot;max&quot;, &quot;mean&quot;, &quot;median&quot;], optional): Statistic of the window. Defaults to "mean".
+        baseline_size (float, optional): Size of the baseline before the
+            pulse in milliseconds. Defaults to 10.
+        statistic (Literal["max", "mean", "median"], optional): Statistic
+            of the window. Defaults to "mean".
+        direction (Literal["positive", "negative"] | None, optional):
+            Peak polarity; auto-detected from the trace when None.
+            Defaults to None.
 
     Returns:
-        Event: _description_
+        list[Event]: One event per pulse window, with ``peak_x`` in
+        samples and ``amplitude`` relative to the pre-pulse baseline
+        (the ``baseline_size`` window ends at the pulse start).  A pulse
+        closer to the trace start than ``baseline_size`` wraps the
+        baseline slice to an empty range and yields a NaN amplitude.
     """
     if direction is None:
         direction = _detect_pos_neg(y)
@@ -128,11 +148,23 @@ def iterative_peak_prominence(
     prominence: float,
     distance: int,
 ) -> list[Event]:
+    """Detect events with ``scipy.signal.find_peaks`` prominence criteria.
+
+    .. caution::
+       Known-broken detection semantics, kept as-is pending a rework
+       (in-code note carried since the old package): on a train of
+       negative-going events ``find_peaks`` fires on the *onsets* (the
+       inter-event points where the trace crosses back toward baseline),
+       not on the event peaks, so ``peak_y`` is the residual tail of the
+       previous event; ``amplitude`` subtracts the *left-base index*
+       (not its sample value) from ``peak_y``; non-last ``end_x``
+       subtracts the *next* event's left base; and non-last ``rise_time``
+       is simply the ``start_x`` index.  Only the last detected event
+       carries meaningful ``end_x``/``rise_time``.
+    """
     peaks, props = signal.find_peaks(
         y, height=height, prominence=prominence, distance=(distance)
     )
-    # Need to rework this some more. Based on how scipy.find_peaks works this
-    # will likely not yield the expected results.
 
     events = []
     for i in np.arange(len(peaks)):
@@ -172,13 +204,31 @@ def iterative_full_fit(
     sample_rate: float,
     direction: Literal["positive", "negative"] | None = None,
 ):
-    """Data is an array that contains multiple events. Pulse starts note the beginning of each
-    event.
+    """Fit every event of a multi-event trace with ``_fit_psc`` in
+    sequence, subtracting each fitted event from the trace before fitting
+    the next one.
 
     Args:
         y (np.ndarray): array of y
         pulse_starts (np.ndarray): pulse starts in milliseconds
+        offset (float): time between each pulse start and the event onset
+            in milliseconds; the fit window for event i runs from
+            ``pulse_starts[i] + offset`` to ``pulse_starts[i + 1]`` (the
+            last event runs to the last start plus the largest
+            pulse-to-pulse gap)
         sample_rate (float, int): sample rate
+        direction (Literal["positive", "negative"] | None, optional):
+            event polarity; auto-detected from the trace when None
+
+    Returns:
+        list[CurveFitDataSExp]: one amplitude/rise_tau/decay_tau/
+        rise_power record per pulse.
+
+    .. caution::
+       Requires at least two pulse starts: with a single pulse the
+       internal ``np.max(np.diff(pulse_starts))`` raises ``ValueError:
+       zero-size array to reduction operation maximum which has no
+       identity``.
     """
     y = y.copy()
     s_r_c = sample_rate / 1000
@@ -204,24 +254,15 @@ def iterative_full_fit(
     return fit_vals
 
 
-def _convert_psc_template_vars(
-    data: list[CurveFitDataSExp], pulse_starts: list[float], offset: float
-):
-    vals = []
-    for i, j in zip(data, pulse_starts):
-        vals.extend(
-            [
-                i["amplitude"],
-                i["rise_tau"] + offset,
-                i["decay_tau"] + offset,
-                i["rise_power"],
-                j + offset,
-            ]
-        )
-    return vals
-
-
 class EvokedPSC:
+    """Unimplemented stub for the evoked-PSC analysis class.
+
+    The analysis tier's evoked-PSC classes (``analysis/evoked/**``) are
+    registered stubs as well; this class is kept as the future home for
+    the functions-tier side of that analysis.  Only the constructor is
+    meaningful today; ``analyze`` is a no-op placeholder.
+    """
+
     def __init__(
         self,
         data: np.ndarray,
@@ -236,5 +277,6 @@ class EvokedPSC:
         self.start = start
         self.end = end
 
-    def analyze():
-        pass
+    def analyze(self) -> None:
+        """Placeholder; the evoked-PSC analysis is not implemented yet."""
+        return None

@@ -9,7 +9,7 @@ def delta(
     pulse_start: int,
     pulse_end: int,
     fraction_window: tuple[float, float],
-    baseline_mean: np.ndarray | None = None,
+    baseline_mean: float | np.ndarray | None = None,
 ) -> tuple[int, float]:
     length = pulse_end - pulse_start
     start = int(pulse_start + fraction_window[0] * length)
