@@ -11,8 +11,8 @@ VELOCITY_KEYS = [
 def spk_velocity(
     dv: np.ndarray, start: int, end: int, fs: float
 ) -> tuple[int, float, int, float]:
-    min_pos = np.argmin(dv[start:end]) + start
+    min_pos = int(np.argmin(dv[start:end]) + start)
     min_val = dv[min_pos] * (fs / 1000)
-    max_pos = np.argmax(dv[start:end]) + start
+    max_pos = int(np.argmax(dv[start:end]) + start)
     max_val = dv[max_pos] * (fs / 1000)
     return min_pos, min_val, max_pos, max_val
