@@ -26,7 +26,16 @@ Known-behavior notes pinned by these tests:
 - ``estimate_decay`` reports its y value in the internally-flipped
   (negative) frame for positive-going events;
 - ``fit_iv`` on an empty start/end selection returns an all-NaN
-  ``IVCurveOutput`` (scipy's ``SmallSampleWarning``) instead of raising.
+  ``IVCurveOutput`` instead of raising (the scipy-version-dependent
+  ``SmallSampleWarning`` is not pinned);
+- a noiseless exact fit's ``compute_model_metrics`` collapse artifacts
+  (zero covariance -> inf condition number, 0/0 NaN correlation matrix
+  with a RuntimeWarning) only appear when the optimizer lands
+  bit-exactly on the generator parameters; one ULP off, the covariance
+  is merely ~1e-36 with a valid correlation matrix and the ~86 condition
+  number of the well-conditioned Jacobian. Which world a machine lands
+  in is platform-dependent (CPU/BLAS kernels), so the exact-fit test
+  pins the stable parts and accepts either collapse form (BUG-31).
 """
 
 import warnings
@@ -168,20 +177,39 @@ def test_sexp_decay_model_metrics_on_noisy_fit():
 
 
 def test_sexp_decay_model_metrics_on_exact_fit():
-    # A noiseless fit has a singular covariance matrix: residuals/r2/chisq
-    # are perfect, the condition number is inf and the correlation matrix
-    # is 0/0 (NaN) with a RuntimeWarning from the division.
+    # A noiseless fit reproduces the data to float precision, so residuals,
+    # r2 and the reduced chi-squared are perfect. Whether the optimizer
+    # lands *bit-exactly* on the generator parameters is platform-dependent:
+    # the CI runner pool's CPU/BLAS kernels shift the converged parameters
+    # by ULP-scale bits (BUG-31: the ubuntu-3.12 leg of the C8d push landed
+    # one ULP off while 3.11/3.13/3.14 and Windows collapsed exactly). Only
+    # the scale-collapse artifacts of the covariance differ between worlds:
+    # bit-exact -> pcov == 0, condition number inf, correlation matrix 0/0
+    # (NaN) with a RuntimeWarning from the division; one ULP off -> pcov
+    # ~1e-36 but finite, condition number ~86.2 (the scale-invariant
+    # conditioning of the Jacobian, cf. the noisy fit above), a valid
+    # correlation matrix and no warnings. The stable parts are pinned and
+    # each world's collapse artifacts are accepted in their own branch.
     y = -20.0 * np.exp(-X_MS / 5.0) + 0.3
     fit = SExpDecay()
     fit.fit(X_MS, y)
-    with pytest.warns(RuntimeWarning, match="invalid value"):
+    assert fit._fit_success
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         fit.compute_model_metrics(X_MS, y)
+    # Only the platform-dependent 0/0 correlation-matrix warning may appear.
+    assert all(issubclass(warning.category, RuntimeWarning) for warning in caught)
     metrics = fit._model_metrics
-    assert metrics.reduced_chisq == 0.0
-    assert metrics.r2 == 1.0
-    assert np.max(np.abs(metrics.residuals)) == 0.0
-    assert metrics.condition_number == np.inf
-    assert np.isnan(metrics.correlation_matrix).all()
+    assert metrics.reduced_chisq == pytest.approx(0.0, abs=1e-20)
+    assert metrics.r2 == pytest.approx(1.0, abs=1e-12)
+    assert np.max(np.abs(metrics.residuals)) == pytest.approx(0.0, abs=1e-12)
+    assert np.max(np.abs(metrics.parameter_uncertainties)) < 1e-6
+    if np.isinf(metrics.condition_number):
+        assert np.isnan(metrics.correlation_matrix).all()
+    else:
+        assert metrics.condition_number == pytest.approx(86.2, rel=0.05)
+        assert np.all(np.isfinite(metrics.correlation_matrix))
+        assert np.allclose(np.diag(metrics.correlation_matrix), 1.0)
 
 
 def test_sexp_decay_accepts_explicit_bounds():
