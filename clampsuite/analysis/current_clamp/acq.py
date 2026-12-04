@@ -36,15 +36,16 @@ class CurrentClampAcquisitionConfig(BaseAcquisitionConfig):
         min_spike_voltage: Minimum voltage a spike needs to reach
             to be considered a spike.
         threshold_method: Method used to find the spike threshold.
-            min_spikes: The minimum number of spikes an acquisition must have to be
-        considered a "spiking acquisition".
-            velocity_threshold: The velocity in mV/ms a spike needs to achieve to be
-        considered a spike.
-            fit_sag_decay: An integer indicating what type of exponential decay to fit to
-             the voltage sag decay. Use 0 if you do not want to fit a decay.
-        fraction_window: A tuple containing the start and end *fraction** of the '
-            pulse injection that you want to get the delta V from. `start=0.5` and
-            `end=1.0` with a pulse of 1 ms will go from 0.5 ms to 1 ms.
+        min_spikes: Minimum number of spikes an acquisition must have to be
+            considered a "spiking acquisition". Not used by the current
+            analysis pipeline; kept for GUI compatibility.
+        velocity_threshold: The velocity in mV/ms a spike needs to achieve to be
+            considered a spike.
+        fit_sag_decay: An integer indicating what type of exponential decay to fit to
+            the voltage sag decay. Use 0 if you do not want to fit a decay.
+        fraction_window: A tuple containing the start and end *fraction* of the
+            pulse injection that you want to get the delta V from. ``start=0.5`` and
+            ``end=1.0`` with a pulse of 1 ms will go from 0.5 ms to 1 ms.
     """
 
     @staticmethod
@@ -152,6 +153,10 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             self._analysis_variables.update(
                 voltage_sag(acquisition, self._pulse_start, self._pulse_end)
             )
+            # `sag_mv` (the sag size) is what the `sag()` plot line and the
+            # output tables expect; `voltage_sag` only provides the peak
+            # deflection it is derived from.
+            self["sag_mv"] = self._sag()
             if config.fit_sag_decay > 0:
                 index = self._analysis_variables["sag_index"]
                 x_temp = np.arange(0, self._pulse_end - index) / self.acq_data.s_r_c
@@ -161,7 +166,11 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
                 else:
                     temp_output = DExpDecay()
                 temp_output.fit(x_temp, acquisition[index : self._pulse_end])
-                self._analysis_variables["sag_fit"] = temp_output
+                # A failed fit keeps NaN parameters; storing it would make
+                # `sag_decay()` raise on `predict()` (curve_fit's failed-fit
+                # contract), so only successful fits are kept.
+                if temp_output._fit_success:
+                    self._analysis_variables["sag_fit"] = temp_output
 
         if self._analysis_variables["delta_v_mv"] < 0 and self.acq_data.pulse_amp < 0:
             self._analysis_variables["mem_tau_deltav_index"] = (
@@ -219,6 +228,11 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
                     self.acq_data.acquisition, spike_index[index - 1], i
                 )
                 end_index = spike_index[index + 1]
+            # A spike sitting on the pulse edge (or a fused inter-spike
+            # interval) can leave fewer than the two samples `np.gradient`
+            # needs between the window start and the peak; clamp the start so
+            # the pre-peak window stays gradable.
+            start_index = min(start_index, i - 2)
             spike = Spike(
                 self.acq_data.acquisition, start_index, end_index, i, self.acq_data.fs
             )
@@ -398,10 +412,13 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
         return x, y
 
     def min_velocity(self):
-        return self._get_spike_data("min_velocity_mv/ms", "min_velocity_index")
+        # x = time (ms) from the index key, y = the velocity value; the
+        # arguments were swapped before C8e, which returned the velocity
+        # divided by the sample-rate conversion as "x".
+        return self._get_spike_data("min_velocity_index", "min_velocity_mv/ms")
 
     def max_velocity(self):
-        return self._get_spike_data("max_velocity_mv/ms", "max_velocity_index")
+        return self._get_spike_data("max_velocity_index", "max_velocity_mv/ms")
 
     def derivative(self) -> PlotOutput:
         return np.arange(

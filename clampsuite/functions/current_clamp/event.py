@@ -104,21 +104,19 @@ class Spike:
             raise AttributeError(
                 "Spike threshold must be found before prespike velocity be caculated."
             )
+        threshold_index = self["threshold_index"]
+        if threshold_index <= self["start_index"]:
+            # Empty pre-threshold window (analysis windows that start on the
+            # spike rise): mean over zero samples is NaN without the numpy
+            # empty-slice warnings.
+            self["prespike_velocity_mV/ms"] = np.nan
         else:
-            try:
-                self["prespike_velocity_mV/ms"] = np.mean(
-                    np.gradient(
-                        self._array[self["start_index"] : self["threshold_index"]],
-                        1 / (self.fs / 1000),
-                    )
+            self["prespike_velocity_mV/ms"] = np.mean(
+                np.gradient(
+                    self._array[self["start_index"] : threshold_index],
+                    1 / (self.fs / 1000),
                 )
-            except ValueError:
-                self["prespike_velocity_mV/ms"] = np.mean(
-                    np.diff(
-                        self._array[self["start_index"] : self["threshold_index"]],
-                    )
-                    / (1 / (self.fs / 1000))
-                )
+            )
 
     def set_end_index(self, end_index: int):
         self["end_index"] = end_index

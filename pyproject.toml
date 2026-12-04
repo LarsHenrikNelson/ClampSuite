@@ -100,7 +100,19 @@ markers = [
 source = ["clampsuite"]
 omit = [
     "clampsuite/gui/**",
+    "clampsuite/__main__.py",
     "clampsuite/acq/**",
     "clampsuite/final_analysis/**",
     "clampsuite/resources.py",
 ]
+
+[tool.coverage.report]
+# Coverage floor ratchet (C8 spec: raise as chunks land; enforced from C8e).
+# Offline-suite TOTAL when C8e landed: 77.32 % (3386 statements, 768 missed,
+# `clampsuite/__main__.py` now omitted as the C7 review suggested). A red
+# gate means real coverage fallout. Per-package targets (functions >= 85 %,
+# analysis/loader/preprocess >= 70 %) are tracked in PLAN.md; loader and the
+# functions stragglers reach their floors in C8h/C8i/C10. fail_under is an
+# integer because coverage's default precision rounds the comparison.
+fail_under = 77
+

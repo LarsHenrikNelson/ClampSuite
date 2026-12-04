@@ -23,10 +23,10 @@ class CurrentClampConfig(BaseConfig):
     Attributes:
         acquisition_config: Parameters controlling per-acquisition
             spike detection and feature extraction.
-        iv_start: Start time (s) of the window used to fit the I-V
-            curve. If ``None``, the fit uses the full trace.
-        iv_end: End time (s) of the window used to fit the I-V curve.
-            If ``None``, the fit uses the full trace.
+        iv_start: Start of the current window (pA) used to fit the I-V
+            curve. If ``None``, the fit uses the full current range.
+        iv_end: End of the current window (pA) used to fit the I-V curve.
+            If ``None``, the fit uses the full current range.
         rectify: Whether to fit the I-V curve as a rectifying
             (piecewise) relationship rather than a single line.
     """
@@ -160,9 +160,12 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
             .mean(numeric_only=True)
             .drop(columns=["Acq Number", "Cycle"])
         )
+        sag_row = avg_data.loc[avg_data["Pulse Amp (pA)"].idxmin()]
+        # An epoch without a hyperpolarizing acquisition has no
+        # "Peak Deflection (mV)" column at all; reindex fills the missing
+        # sag features with NaN instead of raising a KeyError.
         sag_features = (
-            avg_data.loc[
-                avg_data["Pulse Amp (pA)"].idxmin(),
+            sag_row.reindex(
                 [
                     "Sag (mV)",
                     "Sag (ms)",
@@ -170,8 +173,8 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
                     "Peak Deflection Sag Ratio",
                     "Peak Deflection (mV)",
                     "Delta V (mV)",
-                ],
-            ]
+                ]
+            )
             .to_frame()
             .T
         )
@@ -214,7 +217,10 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
                     "Delta V (mV)",
                     "Delta V (ms)",
                     "Peak Deflection (mV)",
-                ]
+                ],
+                # "Peak Deflection (mV)" only exists when the epoch contains
+                # a hyperpolarizing acquisition; ignore it otherwise.
+                errors="ignore",
             )
             .groupby("Epoch")
             .mean(numeric_only=True)
@@ -238,17 +244,17 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
 
         Args:
             acq_data (pd.DataFrame): Per-acquisition parameters, must contain
-                ``"Pulse Amp (pA)"`` and ``Freq (Hz)``. FI curve fit is limited
-                by to the Pulse Amp (pA) > 0 and Freq (Hz) < max(Freq (Hz))
+                ``"Pulse Amp (pA)"`` and ``"Freq (Hz)"``. Only acquisitions
+                with ``"Pulse Amp (pA)"`` >= 0 enter the fit; fewer than five
+                of them (or an empty selection) yield NaN parameters.
 
         Returns:
             pd.DataFrame: A one-row DataFrame of fit parameters, with column names
                 prefixed by ``column``.
         """
         fi_data = acq_data[acq_data["Pulse Amp (pA)"] >= 0]
-        selector = fi_data["Freq (Hz)"] <= fi_data["Freq (Hz)"].max()
-        current = fi_data.loc[selector, "Pulse Amp (pA)"]
-        firing_rate = fi_data.loc[selector, "Freq (Hz)"]
+        current = fi_data["Pulse Amp (pA)"]
+        firing_rate = fi_data["Freq (Hz)"]
         sig_fit = Sigmoid()
         sig_fit.fit(current, firing_rate)
         fi_features = pd.DataFrame(sig_fit.params._asdict(), index=np.array([1]))
@@ -271,10 +277,10 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
             acq_data (pd.DataFrame): Per-acquisition parameters, must contain
                 ``"Pulse Amp (pA)"`` and ``column``.
             column: Name of the voltage column to fit against current.
-            start: Start time (s) of the fit window, or ``None`` to
-                use the full trace.
-            end: End time (s) of the fit window, or ``None`` to use
-                the full trace.
+            start: Start of the current window (pA) included in the fit,
+                or ``None`` to use the full current range.
+            end: End of the current window (pA) included in the fit, or
+                ``None`` to use the full current range.
             rectify: Whether to fit a rectifying (piecewise) I-V curve.
 
         Returns:

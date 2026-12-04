@@ -705,3 +705,13 @@ def test_fit_non_converged_optimizer_returns_nan_result():
     params = fit.fit(X_MS, y, max_nfev=1)
     assert not fit._fit_success
     assert np.isnan(params.tau)
+
+
+def test_fit_iv_empty_input_returns_nan_output():
+    # Empty input arrays (e.g. an epoch where every acquisition spiked, so
+    # no subthreshold rows reach the I-V fit) take the same all-NaN contract
+    # as the empty-selection case instead of crashing on min()/max().
+    result = fit_iv(np.array([]), np.array([]))
+    assert np.isnan(result.membrane_resistance)
+    assert np.isnan(result.slope)
+    assert np.isnan(result.intercept)

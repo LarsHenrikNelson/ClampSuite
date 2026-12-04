@@ -6,6 +6,11 @@ def dynamic_baseline_start(v: np.ndarray, start_index: int, peak_index: int) -> 
     Finds the start of the subthreshold charging phase between two spikes.
     Looks for the point where dV/dt recovers from negative repolarization (AHP)
     to positive values (dV/dt >= 0).
+
+    For a fused (non-repolarizing) inter-spike interval the dV/dt stays <= 0
+    through the last sample, which would place the window start on the peak
+    itself; the return value is therefore clamped to ``peak_index - 2`` so the
+    pre-peak window always keeps the two samples ``np.gradient`` needs.
     """
     dv = np.gradient(v[start_index:peak_index])
 
@@ -21,4 +26,4 @@ def dynamic_baseline_start(v: np.ndarray, start_index: int, peak_index: int) -> 
         isi_len = peak_index - start_index
         start_idx = peak_index - int(isi_len * 0.33)
 
-    return start_idx
+    return min(start_idx, peak_index - 2)

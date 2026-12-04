@@ -242,8 +242,9 @@ def test_spike_allen_institute_threshold_value_is_honored():
 def test_spike_piecewise_threshold_at_window_start():
     """A window that starts mid-rise has no sub-5% dV/dt samples, so
     ``piecewise_threshold`` degenerates to the window start; the empty
-    prespike window then sends ``prespike_velocity`` down its ValueError
-    branch and records NaN."""
+    prespike window is short-circuited by ``prespike_velocity``'s
+    start-index guard and records NaN (before C8e this went through the
+    now-removed ``except ValueError`` fallback)."""
     trace = spike_trace()
     spike = Spike(trace, 1990, 3200, 2000, FS)  # starts 10 samples into the rise
     spike.analyze("piecewise")
@@ -625,3 +626,24 @@ def test_voltage_sag_finds_peak_deflection():
     assert sorted(sag) == ["peak_deflection_mv", "sag_index"]
     assert sag["sag_index"] == PULSE_START
     assert sag["peak_deflection_mv"] == pytest.approx(-12.0)
+
+
+# ---------------------------------------------------------------------------
+# dynamic_baseline_start: fused inter-spike intervals
+# ---------------------------------------------------------------------------
+
+
+def test_dynamic_baseline_start_fused_isi_clamps_to_before_peak():
+    """A fused burst never repolarizes: dV/dt stays <= 0 through the last
+    sample of the inter-spike interval, so the search would place the
+    window start on the peak itself and crash np.gradient in
+    Spike.find_threshold (seen on the committed ramp ABF fixture). The
+    return value is clamped to peak_index - 2."""
+    # Monotonically decreasing voltage up to the peak: every dV/dt < 0.
+    v = np.linspace(0.0, -10.0, 51)
+    assert dynamic_baseline_start(v, 0, 50) == 48
+
+    # Healthy interval (flat baseline charging into the peak): the clamp is
+    # a no-op and the search still returns the first rising sample.
+    healthy = np.concatenate([np.zeros(50), np.linspace(0.0, 10.0, 50)])
+    assert dynamic_baseline_start(healthy, 0, 99) == 50
