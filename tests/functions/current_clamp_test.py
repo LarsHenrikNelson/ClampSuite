@@ -109,8 +109,8 @@ def spike_trace() -> np.ndarray:
 
 
 def small_spike_trace() -> np.ndarray:
-    """One 30 mV spike whose steepest dV/dt (1.5 mV/sample) stays below
-    the 3.0 mV/sample ``allen_institute`` criterion used in the
+    """One 30 mV spike whose steepest dV/dt (1.5 mV/sample = 15 mV/ms)
+    stays below the 20 mV/ms ``allen_institute`` criterion used in the
     fallback test."""
     array = np.full(N_SAMPLES, BASELINE_MV, dtype=float)
     peak_index = 2000
@@ -162,6 +162,17 @@ def test_spike_prespike_velocity_requires_threshold():
         spike.prespike_velocity()
 
 
+def test_spike_prespike_velocity_one_sample_window_is_nan():
+    """A threshold one sample after the window start leaves a 1-sample
+    pre-threshold window: ``np.gradient`` needs two samples, so
+    ``prespike_velocity`` short-circuits to NaN instead of raising
+    (BUG-37 killed whole analyses here on bursting recordings)."""
+    spike = Spike(spike_trace(), 1978, 3200, 2000, FS)
+    spike["threshold_index"] = 1979  # one sample after the window start
+    spike.prespike_velocity()
+    assert np.isnan(spike["prespike_velocity_mV/ms"])
+
+
 def test_spike_analyze_all_threshold_methods():
     trace = spike_trace()
 
@@ -202,11 +213,12 @@ def test_spike_threshold_falls_back_to_first_derivative():
     """The IndexError fallback keeps small spikes analyzable.
 
     ``derivative_threshold`` raises when no dV/dt sample exceeds the
-    caller's criterion; ``find_threshold`` then retries with
+    caller's criterion (20 mV/ms = 2 mV/sample at 10 kHz, above this
+    trace's 1.5 mV/sample upstroke); ``find_threshold`` then retries with
     ``first_derivative``.
     """
     spike = Spike(small_spike_trace(), 1000, 3200, 2000, FS)
-    spike.analyze("allen_institute", threshold_value=3.0)
+    spike.analyze("allen_institute", threshold_value=20.0)
 
     assert spike["threshold_index"] == 1979
     assert spike["threshold_mv"] == BASELINE_MV
@@ -227,15 +239,18 @@ def test_spike_allen_institute_threshold_value_is_honored():
     default.analyze("allen_institute")
     assert default["threshold_index"] == 1979
 
-    # 3.0 mV/sample is first exceeded one sample into the rise.
+    # 25 mV/ms is 2.5 mV/sample at 10 kHz: the central difference at the
+    # rise onset is exactly 2.5, so the strict crossing lands one sample
+    # into the rise.
     lowered = Spike(trace, 1000, 3200, 2000, FS)
-    lowered.analyze("allen_institute", threshold_value=3.0)
+    lowered.analyze("allen_institute", threshold_value=25.0)
     assert lowered["threshold_index"] == 1980
 
-    # A criterion no sample can meet raises IndexError and falls back
-    # to first_derivative.
+    # A criterion no sample can meet (60 mV/ms = 6 mV/sample, above the
+    # 5 mV/sample rise) raises IndexError and falls back to
+    # first_derivative.
     impossible = Spike(trace, 1000, 3200, 2000, FS)
-    impossible.analyze("allen_institute", threshold_value=6.0)
+    impossible.analyze("allen_institute", threshold_value=60.0)
     assert impossible["threshold_index"] == 1979
 
 
@@ -306,9 +321,10 @@ def _derivatives(dv: np.ndarray) -> dict[str, np.ndarray]:
 
 def test_derivative_threshold_crosses_criterion():
     dv = np.array([0.0, 1.0, 2.0, 6.0, 7.0])
-    # First dV/dt above the criterion is index 3; the function reports
-    # the sample before it.
-    assert derivative_threshold(_derivatives(dv), 0, len(dv), 5.0) == 2
+    # ``threshold_value`` is in mV/ms (BUG-38): 50 mV/ms is 5 mV/sample at
+    # the 10 kHz fs passed here. The first dV/dt above the criterion is
+    # index 3; the function reports the sample before it.
+    assert derivative_threshold(_derivatives(dv), 0, len(dv), FS, 50.0) == 2
 
 
 def test_percentage_threshold_is_relative_to_window():
@@ -347,6 +363,14 @@ def test_legacy_threshold_falls_back_to_voltage_minimum():
     # No acceleration sample below the 0.3 gate before the velocity
     # peak -> the most negative voltage before it.
     dv = np.array([1.0, 4.0, 9.0, 4.0, 1.0])
+    assert legacy(_derivatives(dv), 0, len(dv)) == 0
+
+
+def test_legacy_threshold_falls_back_when_the_velocity_peak_is_too_early():
+    """A dV/dt peak at index 1 leaves ``np.gradient(dv[:1])`` without the
+    two samples it needs; the voltage-minimum fallback runs instead of
+    raising an uncaught ValueError (BUG-37 hardening)."""
+    dv = np.array([1.0, 9.0, 4.0, 3.0])
     assert legacy(_derivatives(dv), 0, len(dv)) == 0
 
 
@@ -489,23 +513,30 @@ def test_dynamic_baseline_start_after_repolarization():
     assert dynamic_baseline_start(v, 1000, 3000) == 1031
 
 
-def test_dynamic_baseline_start_flat_isi_reaches_the_rise():
-    """With a flat (dV/dt == 0) baseline the last non-positive sample is
-    the one before the rise, so the window starts at the rise onset."""
+def test_dynamic_baseline_start_flat_isi_anchors_at_the_trough():
+    """The window starts at the inter-spike voltage minimum (the AHP
+    recovery point), not at the rise onset: the flat baseline stretch is
+    part of the charging phase and belongs in the window. (Before BUG-37
+    the search for the last ``dV/dt <= 0`` sample ran to the rise onset,
+    which on raw recordings let noise zero-crossings drag the window start
+    onto the spike's upstroke foot.)"""
     v = np.full(3200, BASELINE_MV)
     v[1000:1031] = np.linspace(PEAK_MV, AHP_MV, 31)
     t = np.arange(1, 101)
     v[1031:1131] = AHP_MV + (BASELINE_MV - AHP_MV) * (1 - np.exp(-t / 20.0))
     v[2980:3001] = np.linspace(BASELINE_MV, PEAK_MV, 21)
 
-    assert dynamic_baseline_start(v, 0, 3000) == 2980
+    assert dynamic_baseline_start(v, 0, 3000) == 1031
 
 
-def test_dynamic_baseline_start_fallback_for_monotonic_isi():
-    """No non-positive dV/dt anywhere -> fall back to the last third of
-    the ISI."""
+def test_dynamic_baseline_start_monotonic_isi_anchors_after_the_peak():
+    """A monotonic (never-repolarizing) ISI has its voltage minimum right
+    after the previous peak, so the whole interval becomes the charging
+    window. (The old 33%-of-ISI fallback for intervals without a
+    ``dV/dt <= 0`` sample is gone with the trough-anchored search
+    (BUG-37).)"""
     v = np.linspace(BASELINE_MV, -60.0, 3000)
-    assert dynamic_baseline_start(v, 0, 3000) == 3000 - int(3000 * 0.33)
+    assert dynamic_baseline_start(v, 0, 3000) == 1
 
 
 def test_dynamic_baseline_start_window_offset_invariant():
@@ -519,8 +550,8 @@ def test_dynamic_baseline_start_window_offset_invariant():
     v[1031:1131] = AHP_MV + (BASELINE_MV - AHP_MV) * (1 - np.exp(-t / 20.0))
     v[2980:3001] = np.linspace(BASELINE_MV, PEAK_MV, 21)
 
-    assert dynamic_baseline_start(v, 0, 3000) == 2980
-    assert dynamic_baseline_start(v, 1000, 3000) == 2980
+    assert dynamic_baseline_start(v, 0, 3000) == 1031
+    assert dynamic_baseline_start(v, 1000, 3000) == 1031
 
 
 # ---------------------------------------------------------------------------
@@ -634,16 +665,64 @@ def test_voltage_sag_finds_peak_deflection():
 
 
 def test_dynamic_baseline_start_fused_isi_clamps_to_before_peak():
-    """A fused burst never repolarizes: dV/dt stays <= 0 through the last
-    sample of the inter-spike interval, so the search would place the
+    """A fused burst never repolarizes: the inter-spike voltage minimum is
+    the sample before the peak, so the unclamped anchor would place the
     window start on the peak itself and crash np.gradient in
     Spike.find_threshold (seen on the committed ramp ABF fixture). The
     return value is clamped to peak_index - 2."""
-    # Monotonically decreasing voltage up to the peak: every dV/dt < 0.
+    # Monotonically decreasing voltage up to the peak: the minimum is the
+    # last pre-peak sample.
     v = np.linspace(0.0, -10.0, 51)
     assert dynamic_baseline_start(v, 0, 50) == 48
 
-    # Healthy interval (flat baseline charging into the peak): the clamp is
-    # a no-op and the search still returns the first rising sample.
+    # Healthy interval (flat baseline charging into the peak): the window
+    # starts right after the previous peak -- the whole flat stretch is
+    # charging phase (BUG-37 semantics).
     healthy = np.concatenate([np.zeros(50), np.linspace(0.0, 10.0, 50)])
-    assert dynamic_baseline_start(healthy, 0, 99) == 50
+    assert dynamic_baseline_start(healthy, 0, 99) == 1
+
+
+def test_dynamic_baseline_start_ignores_noise_at_the_spike_foot():
+    """BUG-37 regression: on raw recordings the last ``dV/dt <= 0`` sample
+    sat at the foot of the next spike's upstroke (noise zero-crossings
+    along the charging ramp), dragging the window start onto the threshold
+    itself. The trough anchor is immune: the window starts at the AHP
+    recovery point even when dV/dt keeps dipping non-positive right up to
+    the rise."""
+    v = np.full(3200, BASELINE_MV)
+    v[1000:1031] = np.linspace(PEAK_MV, AHP_MV, 31)
+    t = np.arange(1, 101)
+    v[1031:1131] = AHP_MV + (BASELINE_MV - AHP_MV) * (1 - np.exp(-t / 20.0))
+    # Charging ramp with deterministic noise that keeps dV/dt dipping <= 0
+    # all the way to the rise onset.
+    ramp = np.linspace(BASELINE_MV, -60.0, 1849)
+    noise = np.tile(np.array([0.4, -0.4]), 1849 // 2 + 1)[:1849]
+    v[1131:2980] = ramp + noise
+    v[2980:3001] = np.linspace(-60.0, PEAK_MV, 21)
+
+    assert dynamic_baseline_start(v, 0, 3000) == 1031
+
+
+def test_dynamic_baseline_start_min_window_extends_into_the_previous_ahp():
+    """``min_window_samples`` keeps a minimum number of pre-peak samples
+    for very short ISIs by pulling the start back into the previous
+    spike's AHP (the owner-accepted trade-off for fused bursts)."""
+    # A 99-sample ISI whose AHP trough sits 43 samples before the peak.
+    v = np.full(100, BASELINE_MV)
+    v[0] = PEAK_MV  # previous spike's peak
+    v[1:57] = np.linspace(PEAK_MV, AHP_MV, 56)  # descent to the trough
+    v[57:100] = np.linspace(AHP_MV, PEAK_MV, 43)  # immediate rise
+    # Without the minimum window the anchor sits at the rise onset.
+    assert dynamic_baseline_start(v, 0, 99) == 57
+    # With a 50-sample minimum the start is pulled back into the descent.
+    assert dynamic_baseline_start(v, 0, 99, min_window_samples=50) == 49
+
+
+def test_dynamic_baseline_start_never_precedes_the_previous_peak():
+    """A minimum window longer than the ISI cannot pull the start before
+    the previous spike's peak."""
+    v = np.full(100, BASELINE_MV)
+    v[0] = PEAK_MV
+    v[1:57] = np.linspace(PEAK_MV, AHP_MV, 56)
+    v[57:100] = np.linspace(AHP_MV, PEAK_MV, 43)
+    assert dynamic_baseline_start(v, 0, 99, min_window_samples=500) == 1

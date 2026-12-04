@@ -26,6 +26,12 @@ from ..registry import register_acq_config, register_acquisition
 
 PlotOutput = tuple[np.ndarray, np.ndarray]
 
+# Minimum number of pre-peak samples a spike window keeps. For very short
+# (fused-burst) inter-spike intervals the window start is pulled back into
+# the previous spike's AHP to preserve this much charging context (BUG-37;
+# 5 ms is the owner-validated value from the trial on bursting step sweeps).
+MIN_SPIKE_WINDOW_MS = 5.0
+
 
 @register_acq_config
 @dataclass(frozen=True)
@@ -220,12 +226,22 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
                 end_index = spike_index[index + 1]
             elif index == end:
                 start_index = dynamic_baseline_start(
-                    self.acq_data.acquisition, spike_index[index - 1], i
+                    self.acq_data.acquisition,
+                    spike_index[index - 1],
+                    i,
+                    min_window_samples=int(
+                        MIN_SPIKE_WINDOW_MS * self.acq_data.fs / 1000
+                    ),
                 )
                 end_index = self._pulse_end
             else:
                 start_index = dynamic_baseline_start(
-                    self.acq_data.acquisition, spike_index[index - 1], i
+                    self.acq_data.acquisition,
+                    spike_index[index - 1],
+                    i,
+                    min_window_samples=int(
+                        MIN_SPIKE_WINDOW_MS * self.acq_data.fs / 1000
+                    ),
                 )
                 end_index = spike_index[index + 1]
             # A spike sitting on the pulse edge (or a fused inter-spike
@@ -239,7 +255,14 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             spike.find_threshold("percentage")
             spike.find_velocity()
             if len(spike_list) > 0:
-                spike_list[-1].set_end_index(spike["threshold_index"])
+                # Each spike's analysis window ends where the next spike's
+                # window begins (its AHP-recovery anchor), so the AHP trough
+                # stays inside the window that measures it. Anchoring the end
+                # on the next spike's pre-analysis "percentage" threshold
+                # degenerated to the window start itself once windows
+                # contained the charging phase (BUG-37), cutting the AHP
+                # trough out of the previous spike's window.
+                spike_list[-1].set_end_index(spike["start_index"])
             if spike["max_velocity_mv/ms"] > config.velocity_threshold:
                 spike_list.append(spike)
         return spike_list

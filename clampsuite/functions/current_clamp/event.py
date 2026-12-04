@@ -105,10 +105,10 @@ class Spike:
                 "Spike threshold must be found before prespike velocity be caculated."
             )
         threshold_index = self["threshold_index"]
-        if threshold_index <= self["start_index"]:
-            # Empty pre-threshold window (analysis windows that start on the
-            # spike rise): mean over zero samples is NaN without the numpy
-            # empty-slice warnings.
+        if threshold_index < self["start_index"] + 2:
+            # Pre-threshold window of fewer than two samples (analysis
+            # windows that start on the spike rise): ``np.gradient`` needs
+            # two samples, and the empty-window mean is NaN anyway.
             self["prespike_velocity_mV/ms"] = np.nan
         else:
             self["prespike_velocity_mV/ms"] = np.mean(

@@ -9,9 +9,15 @@ chunk:
   state and the sag level (it used to end on NaN).
 - A failed sag fit is not stored, so ``sag_decay()`` returns empty arrays and
   ``data()`` omits the ``sag_fit_*`` keys instead of raising on ``predict()``.
-- Spike windows are clamped so ``np.gradient`` always gets two samples (a
-  spike on the pulse edge or a fused inter-spike interval used to crash the
-  whole analysis -- visible on the committed ramp ABF fixture).
+- Spike windows anchor at the inter-spike voltage minimum (the AHP
+  recovery point) so every spike keeps its charging-phase context; very
+  short (fused-burst) intervals keep a 5 ms minimum window that extends
+  back into the previous AHP, each window ends where the next one begins,
+  and ``prespike_velocity`` short-circuits to NaN for pre-threshold
+  windows of fewer than two samples (the old last-``dV/dt <= 0`` search
+  put burst-adapted windows on the spike's upstroke foot and crashed
+  ``np.gradient`` on 1-sample pre-threshold windows -- BUG-37, visible on
+  the committed burst ABF fixture).
 - ``get_epoch_features`` tolerates epochs without a hyperpolarizing
   acquisition (the "Peak Deflection (mV)" column simply reads NaN) and
   ``fit_iv`` returns the all-NaN fit for empty input arrays.
@@ -38,6 +44,7 @@ from clampsuite.analysis.current_clamp.epoch import (
     CurrentClampConfig,
     CurrentClampEpoch,
 )
+from clampsuite.functions.current_clamp import ThresholdType
 from clampsuite.loader import ABFLoader, AcquisitionData
 from tests.exp_manager_test import (
     BASELINE_MV,
@@ -52,6 +59,7 @@ from tests.exp_manager_test import (
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "abf"
 STEP_ABF = DATA_DIR / "2026_04_08_0002.abf"
 RAMP_ABF = DATA_DIR / "2026_04_08_0003.abf"
+BURST_ABF = DATA_DIR / "2026_04_10_0010.abf"
 
 PULSE_START_INDEX = 1000
 PULSE_END_INDEX = 5000
@@ -225,12 +233,16 @@ def test_spiking_plot_coordinates():
     np.testing.assert_allclose(y, [30.0, 30.0, 30.0, 30.0])
 
     x, y = acq.thresholds()
-    np.testing.assert_allclose(x, [147.9, 247.9, 348.0, 448.0])
+    np.testing.assert_allclose(x, [147.9, 247.9, 347.9, 447.9])
     np.testing.assert_allclose(y, [-62.500518, -62.5, -62.5, -62.5], rtol=1e-6)
 
+    # Every AHP is the true trough now: each window ends where the next
+    # spike's window begins, so the trough is always inside (the first
+    # spike's AHP used to be truncated to the pre-trough sample by the
+    # next spike's "percentage" threshold end anchor).
     x, y = acq.ahps()
-    np.testing.assert_allclose(x, [152.9, 253.0, 353.0, 453.0])
-    np.testing.assert_allclose(y, [-64.137931, -67.5, -67.5, -67.5], rtol=1e-6)
+    np.testing.assert_allclose(x, [153.0, 253.0, 353.0, 453.0])
+    np.testing.assert_allclose(y, [-67.5, -67.5, -67.5, -67.5], rtol=1e-6)
 
     x, y = acq.min_velocity()
     np.testing.assert_allclose(x, [152.1, 252.1, 352.1, 452.1])
@@ -247,14 +259,14 @@ def test_spiking_half_and_full_widths():
     assert x.shape == (2, 4)
     assert (x[0] < x[1]).all()
     np.testing.assert_allclose(
-        x[0], [149.019794, 249.000991, 349.000902, 449.001734], rtol=1e-6
+        x[0], [149.019406, 249.019412, 349.019412, 449.001904], rtol=1e-6
     )
     np.testing.assert_allclose(y, np.full((2, 4), -16.25), rtol=1e-4)
 
     x, y = acq.spike_widths()
     assert x.shape == (2, 4)
     np.testing.assert_allclose(x[0], [147.9, 247.9, 348.0, 448.0])
-    np.testing.assert_allclose(x[1], [152.95, 252.86, 352.86, 452.86], rtol=1e-6)
+    np.testing.assert_allclose(x[1], [152.94, 252.94, 352.94, 452.86], rtol=1e-6)
     np.testing.assert_allclose(y, np.full((2, 4), -62.5), rtol=1e-4)
 
 
@@ -271,13 +283,17 @@ def test_spiking_derivative_is_inverted_gradient():
 def test_spiking_windows_and_prespike_velocity():
     acq = analyze_acq(150.0, spike_trace(150.0, SPIKES4))
     windows = [(s["start_index"], s["end_index"]) for s in acq._spikes]
-    assert windows == [(1050, 1530), (1531, 3479), (3480, 4479), (4480, 5000)]
-    # Spikes whose window starts on the rise have an empty pre-spike window
-    # and therefore a NaN pre-spike velocity (empty-mean NumPy quirk).
+    # Windows are contiguous (BUG-37): each starts one sample after the
+    # previous spike's AHP trough and ends where the next window begins.
+    assert windows == [(1050, 1531), (1531, 2531), (2531, 3531), (3531, 5000)]
+    # Every spike now has a real pre-threshold window (the mean dV/dt of
+    # its AHP recovery + charging phase); the rise-anchored NaN quirk of
+    # the old windowing is gone.
     prespike = [s["prespike_velocity_mV/ms"] for s in acq._spikes]
     assert prespike[0] == pytest.approx(0.06493914526161879)
     assert prespike[1] == pytest.approx(0.05139374618844274)
-    assert np.isnan(prespike[2]) and np.isnan(prespike[3])
+    assert prespike[2] == pytest.approx(0.05139374618845409)
+    assert prespike[3] == pytest.approx(0.05139374618845409)
 
 
 def test_spiking_iei_fit_nan_for_uniform_train():
@@ -310,9 +326,20 @@ def test_allen_institute_threshold_method():
     allen = analyze_acq(
         150.0, spike_trace(150.0, SPIKES4), threshold_method="allen_institute"
     )
-    assert [s["threshold_index"] for s in allen._spikes] == [1479, 2479, 3479, 4479]
-    # The third-derivative thresholds differ on the later spikes.
-    assert [s["threshold_index"] for s in default._spikes] == [1479, 2479, 3480, 4480]
+    # BUG-38: the criterion (5% of the mean maximum velocity, in mV/ms) is
+    # now converted to the mV/sample units of the stored derivative. On
+    # this synthetic the AHP recovery slope (2.38 mV/ms) sits right at the
+    # 5% gate (2.31 mV/ms), so the first-crossing criterion honestly fires
+    # at the recovery onset for the later spikes; on real recordings the
+    # recovery is far slower relative to the upstroke and the threshold
+    # stays at the spike foot (verified on the burst fixture: every
+    # threshold 5-8 samples before its peak).
+    assert [s["threshold_index"] for s in allen._spikes] == [1479, 1530, 2530, 3530]
+    # The third-derivative thresholds differ on the later spikes: with the
+    # charging phase inside the window, third_derivative's walk-back stops
+    # one sample earlier than the first-crossing criterion (BUG-37
+    # windowing; the two methods used to agree at the rise onset).
+    assert [s["threshold_index"] for s in default._spikes] == [1479, 2479, 3479, 4479]
     assert allen["freq_hz"] == pytest.approx(10.0)
 
 
@@ -512,7 +539,9 @@ def test_spike_parameters_table():
     np.testing.assert_allclose(spk["Peak (ms)"], [200.0, 300.0, 400.0])
     np.testing.assert_allclose(spk["Threshold (mV)"], [-62.5, -62.5, -62.5], rtol=1e-6)
     np.testing.assert_allclose(
-        spk["HW (ms)"], [2.477871, 2.477874, 2.477828], rtol=1e-6
+        spk["HW (ms)"],
+        [2.519328809061335, 2.51932880844646, 2.4778254147813072],
+        rtol=1e-6,
     )
 
 
@@ -547,7 +576,7 @@ def test_epoch_parameters_summary():
     assert row["Max Amp (pA)"] == pytest.approx(150.0)
     # Rheobase carries the first-spiking sweep's spike metrics along.
     assert row["Threshold (ms)"] == pytest.approx(197.9)
-    assert row["HW (ms)"] == pytest.approx(2.477871333476145, rel=1e-6)
+    assert row["HW (ms)"] == pytest.approx(2.519328809061335, rel=1e-6)
 
 
 def test_epoch_parameters_fi_and_iv():
@@ -873,3 +902,75 @@ def test_abf_ramp_epoch_completes():
     assert np.isnan(row["Sag (mV)"])
     assert row["Rebound Spike"] == pytest.approx(1 / 6)
     assert row["Rebound Spike Start (ms)"] == pytest.approx(1050.4)
+
+
+# ---------------------------------------------------------------------------
+# Burst ABF fixture (real recording, offline; BUG-37 regression)
+# ---------------------------------------------------------------------------
+
+ALL_THRESHOLD_METHODS: list[ThresholdType] = [
+    "third_derivative",
+    "max_curvature",
+    "method_vii",
+    "method_ii",
+    "first_derivative",
+    "second_derivative",
+    "legacy",
+    "allen_institute",
+    "percentage",
+    "piecewise",
+]
+
+
+def test_abf_burst_ground_truth_on_the_500pa_sweep():
+    """BUG-37 owner ground truth on the bursting fixture.
+
+    The 500 pA sweep fires 27 spikes; its second spike (a doublet after a
+    78-sample ISI) keeps the owner-verified 7-sample threshold-to-peak
+    distance while its window now anchors at the AHP trough (5161) instead
+    of the upstroke foot (5204), so the pre-threshold window carries the
+    real charging dynamics instead of degenerating to 0-1 samples.
+    """
+    _, acqs = load_abf(BURST_ABF)
+    acq = CurrentClampAcquisition(acq_data=acqs[max(acqs)])
+    assert acq.acq_data.pulse_amp == 500.0
+    acq.analyze(CurrentClampAcquisitionConfig())
+    assert len(acq._spikes) == 27
+    spike = acq._spikes[1]
+    assert spike["peak_index"] == 5220
+    assert spike["start_index"] == 5161  # AHP-trough anchor
+    assert spike["threshold_index"] == 5213
+    assert spike["peak_index"] - spike["threshold_index"] == 7
+    assert spike["threshold_mv"] == pytest.approx(-38.940430557886444)
+    assert spike["prespike_velocity_mV/ms"] == pytest.approx(1.3703566637428384)
+    # Every spike keeps a real pre-threshold window on this sweep.
+    assert all(np.isfinite(s["prespike_velocity_mV/ms"]) for s in acq._spikes)
+
+
+def test_abf_burst_piecewise_threshold_is_unchanged():
+    """The owner's preferred ``piecewise`` method places the threshold at
+    the same sample as before the BUG-37 windowing change: the two-line
+    intersection is insensitive to how much charging phase precedes the
+    upstroke, so the fix only restores the pre-threshold context (verified
+    spike-by-spike against the pre-change code during the BUG-37 trial)."""
+    _, acqs = load_abf(BURST_ABF)
+    acq = CurrentClampAcquisition(acq_data=acqs[max(acqs)])
+    acq.analyze(CurrentClampAcquisitionConfig(threshold_method="piecewise"))
+    spike = acq._spikes[1]
+    assert spike["threshold_index"] == 5213
+    assert spike["threshold_mv"] == pytest.approx(-38.940430557886444)
+    assert spike["prespike_velocity_mV/ms"] == pytest.approx(1.3703566637428384)
+
+
+def test_abf_burst_all_threshold_methods_complete():
+    """BUG-37 regression: seven of the ten threshold methods used to crash
+    with ``np.gradient``'s "Shape of array too small" ValueError on this
+    file's bursting sweeps -- the windows started at the upstroke foot, the
+    threshold landed one sample after the window start, and
+    ``prespike_velocity`` gradiented a single sample. Every method now
+    completes on every sweep."""
+    _, acqs = load_abf(BURST_ABF)
+    for method in ALL_THRESHOLD_METHODS:
+        for acq_data in acqs.values():
+            acq = CurrentClampAcquisition(acq_data=acq_data)
+            acq.analyze(CurrentClampAcquisitionConfig(threshold_method=method))

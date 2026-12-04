@@ -27,8 +27,12 @@ def max_curvature(derivatives: dict[str, np.ndarray], start: int, end: int, **kw
 
 
 def method_vii(derivatives: dict[str, np.ndarray], start: int, end: int, **kwargs):
+    # Method VII threshold: the curvature of the voltage trajectory,
+    # d2V/dt2 / (1 + (dV/dt)^2)^(3/2). The normalizing factor used to read
+    # the second derivative as well — a copy-paste slip that fed ddv in
+    # place of dv (BUG-38) and discarded the velocity normalization.
     ddv = derivatives["ddv"][start:end]
-    dv = derivatives["ddv"][start:end]
+    dv = derivatives["dv"][start:end]
     method_vii = ddv * (1 + dv**2) ** (-3 / 2)
     peak = method_vii.argmax() + start
     return peak
@@ -140,6 +144,11 @@ def legacy(derivatives: dict[str, np.ndarray], start: int, end: int, **kwargs):
     # spike occurs.
     dv = derivatives["dv"][start:end]
     peak_dv, _ = signal.find_peaks(dv, height=6)
+    if peak_dv.size and peak_dv[0] < 2:
+        # A velocity peak this early leaves fewer than the two samples
+        # ``np.gradient`` needs for the acceleration gate; use the
+        # voltage-minimum fallback directly (the IndexError branch below).
+        return np.argmin(dv[: peak_dv[0]]) + start
     try:
         peak = (np.argwhere(np.gradient(dv[: peak_dv[0]]) < (0.3))[0] + start)[-1]
     except IndexError:
@@ -156,11 +165,22 @@ def derivative_threshold(
     derivatives: dict[str, np.ndarray],
     start: int,
     end: int,
+    fs: float,
     threshold_value: float = 5.0,
     **kwargs,
 ):
+    """Allen-Institute-style threshold: the last sample before dV/dt first
+    exceeds ``threshold_value``.
+
+    ``threshold_value`` is a dV/dt criterion in **mV/ms** (the analysis
+    tier passes 5% of the mean maximum spike velocity); ``fs`` converts it
+    to the mV/sample units of the stored derivative. The criterion used to
+    be compared against the mV/sample derivative directly — an fs/1000
+    unit mismatch that made it ~10x too steep at 10 kHz (BUG-38).
+    """
     dv = derivatives["dv"][start:end]
-    peak = np.argwhere(dv > threshold_value)[0][0] + start - 1
+    criterion = threshold_value / (fs / 1000)
+    peak = np.argwhere(dv > criterion)[0][0] + start - 1
     return peak
 
 
