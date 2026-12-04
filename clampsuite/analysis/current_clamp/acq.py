@@ -254,26 +254,53 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             )
             spike.find_threshold("percentage")
             spike.find_velocity()
-            if len(spike_list) > 0:
-                # Each spike's analysis window ends where the next spike's
-                # window begins (its AHP-recovery anchor), so the AHP trough
-                # stays inside the window that measures it. Anchoring the end
-                # on the next spike's pre-analysis "percentage" threshold
-                # degenerated to the window start itself once windows
-                # contained the charging phase (BUG-37), cutting the AHP
-                # trough out of the previous spike's window.
-                spike_list[-1].set_end_index(spike["start_index"])
             if spike["max_velocity_mv/ms"] > config.velocity_threshold:
                 spike_list.append(spike)
         return spike_list
 
     def _analyze_spikes(self, spike_list: list[Spike], threshold_method: ThresholdType):
+        # Spike windows depend on each other, so the analysis runs in three
+        # passes (BUG-40 owner semantics): thresholds never read
+        # ``end_index``, window ends read the next spike's threshold, and
+        # the measurements read the final windows.
+        #
+        # Pass 1: the configured threshold for every kept spike. The
+        # ``allen_institute`` criterion keeps using the velocities stored at
+        # construction time (the previous per-spike loop mixed recomputed
+        # and construction-time velocities depending on iteration order).
         for spike in spike_list:
             if threshold_method == "allen_institute":
                 thresholds = [i["max_velocity_mv/ms"] for i in spike_list]
-                spike.analyze(threshold_method, np.mean(thresholds) * 0.05)
+                spike.find_threshold(threshold_method, np.mean(thresholds) * 0.05)
             else:
-                spike.analyze(threshold_method)
+                spike.find_threshold(threshold_method)
+        # Pass 2: each spike's window ends at the NEXT spike's threshold, so
+        # every window keeps its full AHP excursion (fall, trough and
+        # recovery) and ends where the next upstroke passes threshold; the
+        # windows may therefore overlap (they extend past the next spike's
+        # window start -- owner: "spikes can end after the start of the next
+        # spike waveform"). The end is floored at the spike's own inter-spike
+        # trough + 1: threshold methods can fire before the previous spike's
+        # AHP trough on pulled-back windows (``third_derivative`` does on a
+        # 6 ms doublet), which would cut the trough back out of the window
+        # (BUG-39). The last kept spike ends at the pulse end, so a
+        # detected-but-dropped peak never bounds a window.
+        acquisition = self.acq_data.acquisition
+        for prev, nxt in zip(spike_list, spike_list[1:]):
+            prev_peak = int(prev["peak_index"])
+            nxt_peak = int(nxt["peak_index"])
+            trough = int(np.argmin(acquisition[prev_peak:nxt_peak])) + prev_peak
+            prev.set_end_index(max(int(nxt["threshold_index"]), trough + 1))
+        if spike_list:
+            spike_list[-1].set_end_index(self._pulse_end)
+        # Pass 3: the measurements, on the final windows.
+        for spike in spike_list:
+            spike.find_width()
+            spike.find_auc()
+            spike.find_ahp()
+            spike.find_velocity()
+            spike.find_acceleration()
+            spike.prespike_velocity()
         return spike_list
 
     def get_delta_v(

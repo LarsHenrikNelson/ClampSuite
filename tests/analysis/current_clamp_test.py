@@ -24,6 +24,14 @@ chunk:
 - ``fi_fit`` fits every non-negative-amplitude acquisition (the old
   ``Freq (Hz) <= Freq (Hz).max()`` selector was vacuous) and the ``iv_fit``
   window bounds are currents in pA, matching ``fit_iv``.
+- BUG-40 (owner semantics): each spike's analysis window ends at the NEXT
+  spike's threshold, so every window keeps its full AHP excursion (fall,
+  trough and recovery) and windows may overlap (they extend past the next
+  spike's window start). The end is floored at the spike's own inter-spike
+  trough + 1 (BUG-39: on ~5 ms doublets the first spike's "AHP" used to
+  read its own peak voltage, and threshold methods can fire before the
+  previous trough on pulled-back windows), and a detected-but-dropped
+  peak never bounds a window.
 
 Synthetic sweeps reuse the deterministic builders from ``tests/exp_manager_test``
 (10 kHz, baseline -70 mV, 100-500 ms pulse window).
@@ -258,15 +266,18 @@ def test_spiking_half_and_full_widths():
     x, y = acq.spike_half_widths()
     assert x.shape == (2, 4)
     assert (x[0] < x[1]).all()
+    # BUG-40: windows end at the next spike's threshold, so the 10x
+    # interpolation grid spans a longer window and the crossings shift by
+    # fractions of a sample.
     np.testing.assert_allclose(
-        x[0], [149.019406, 249.019412, 349.019412, 449.001904], rtol=1e-6
+        x[0], [149.00098538, 249.00099099, 349.00099099, 449.00190385], rtol=1e-6
     )
     np.testing.assert_allclose(y, np.full((2, 4), -16.25), rtol=1e-4)
 
     x, y = acq.spike_widths()
     assert x.shape == (2, 4)
     np.testing.assert_allclose(x[0], [147.9, 247.9, 348.0, 448.0])
-    np.testing.assert_allclose(x[1], [152.94, 252.94, 352.94, 452.86], rtol=1e-6)
+    np.testing.assert_allclose(x[1], [152.86, 252.86, 352.86, 452.86], rtol=1e-6)
     np.testing.assert_allclose(y, np.full((2, 4), -62.5), rtol=1e-4)
 
 
@@ -283,9 +294,11 @@ def test_spiking_derivative_is_inverted_gradient():
 def test_spiking_windows_and_prespike_velocity():
     acq = analyze_acq(150.0, spike_trace(150.0, SPIKES4))
     windows = [(s["start_index"], s["end_index"]) for s in acq._spikes]
-    # Windows are contiguous (BUG-37): each starts one sample after the
-    # previous spike's AHP trough and ends where the next window begins.
-    assert windows == [(1050, 1531), (1531, 2531), (2531, 3531), (3531, 5000)]
+    # BUG-40 owner semantics: each window ends at the NEXT spike's threshold
+    # (2479/3479/4479; the last spike ends at the pulse end) so every window
+    # keeps its full AHP excursion. Windows overlap: they extend past the
+    # next spike's trough-anchored start (BUG-37).
+    assert windows == [(1050, 2479), (1531, 3479), (2531, 4479), (3531, 5000)]
     # Every spike now has a real pre-threshold window (the mean dV/dt of
     # its AHP recovery + charging phase); the rise-anchored NaN quirk of
     # the old windowing is gone.
@@ -540,7 +553,7 @@ def test_spike_parameters_table():
     np.testing.assert_allclose(spk["Threshold (mV)"], [-62.5, -62.5, -62.5], rtol=1e-6)
     np.testing.assert_allclose(
         spk["HW (ms)"],
-        [2.519328809061335, 2.51932880844646, 2.4778254147813072],
+        [2.477871333476145, 2.4778713328713025, 2.4778254147813072],
         rtol=1e-6,
     )
 
@@ -576,7 +589,7 @@ def test_epoch_parameters_summary():
     assert row["Max Amp (pA)"] == pytest.approx(150.0)
     # Rheobase carries the first-spiking sweep's spike metrics along.
     assert row["Threshold (ms)"] == pytest.approx(197.9)
-    assert row["HW (ms)"] == pytest.approx(2.519328809061335, rel=1e-6)
+    assert row["HW (ms)"] == pytest.approx(2.477871333476145, rel=1e-6)
 
 
 def test_epoch_parameters_fi_and_iv():
@@ -974,3 +987,86 @@ def test_abf_burst_all_threshold_methods_complete():
         for acq_data in acqs.values():
             acq = CurrentClampAcquisition(acq_data=acq_data)
             acq.analyze(CurrentClampAcquisitionConfig(threshold_method=method))
+
+
+# ---------------------------------------------------------------------------
+# BUG-39: a close second spike must not truncate the first spike's AHP
+# ---------------------------------------------------------------------------
+
+
+def test_doublet_first_spike_keeps_its_ahp_trough():
+    """BUG-39 regression: a ~6 ms doublet used to end the first spike's
+    window at the second spike's pulled-back window start -- before the
+    first spike's AHP trough -- so ``find_ahp`` reported a mid-fall sample
+    (on the owner's 2026_06_26_0011.abf: values up to +47 mV, the spike's
+    own peak, instead of the ~-46 mV trough). The window end now always
+    contains the trough; the second spike's 5 ms minimum pre-peak window
+    (BUG-37) is preserved, so the two windows overlap instead."""
+    plateau = BASELINE_MV + 150.0 * 0.05  # -62.5 mV, the spike_trace plateau
+    # Spike 1 fires 60 samples (6 ms) after spike 0: the inter-spike minimum
+    # (the AHP trough at spike0+30) sits only 30 samples before spike 1's
+    # peak, so BUG-37's 50-sample min-window pull-back reaches past it.
+    acq = analyze_acq(150.0, spike_trace(150.0, [1500, 1560]))
+    s0, s1 = acq._spikes
+    assert s0["peak_index"] == 1500
+    assert s1["peak_index"] == 1560
+    # Spike 1's window start is still pulled back to peak1 - 50 (BUG-37).
+    assert s1["start_index"] == 1510
+    # Spike 0's window ends at max(spike 1's threshold, trough + 1): the
+    # third-derivative threshold fires at 1529, BEFORE the trough at 1530
+    # (spike 1's pulled-back window starts on the AHP descent), so the
+    # BUG-39 trough floor wins and keeps the AHP inside the window.
+    assert s0["end_index"] == 1531
+    assert s0["ahp_index"] == 1530
+    assert s0["ahp_mv"] == pytest.approx(plateau - 5.0)  # -67.5 mV
+    # Spike 1 (the last spike) keeps its own full AHP.
+    assert s1["ahp_mv"] == pytest.approx(plateau - 5.0)
+    # No next-spike upstroke inside any max-velocity window ("two peaks"):
+    # the maximum-velocity sample sits at/before the spike's own peak.
+    for spike in (s0, s1):
+        assert (
+            spike["threshold_index"]
+            <= spike["max_velocity_index"]
+            <= spike["peak_index"]
+        )
+
+
+def test_five_ms_doublet_ahp_is_not_the_spike_peak():
+    """BUG-39 worst case: a 5.0 ms ISI puts BUG-37's min-window pull-back
+    one sample after the first peak, so the old contiguous-end rule made
+    the first spike's window a single sample and its "AHP" read the peak
+    voltage itself (the +43..+47 mV rows on the owner's file). The trough
+    clamp restores the deepest surviving AHP sample."""
+    acq = analyze_acq(150.0, spike_trace(150.0, [1500, 1550]))
+    s0, s1 = acq._spikes
+    # Pull-back floor: the window starts one sample after the previous peak.
+    assert s1["start_index"] == 1501
+    assert s0["end_index"] == 1530  # trough + 1 (the floor; spike 1's
+    # threshold fires at/below the trough on this pulled-back window)
+    assert s0["ahp_index"] == 1529
+    # The second spike's 21-sample rise overwrites the trough sample at
+    # 1530, so the deepest surviving fall sample is fall[28] of the
+    # 30-sample linear fall from +30 to -67.5 mV.
+    fall_last_step = (-67.5 - 30.0) / 29
+    assert s0["ahp_mv"] == pytest.approx(30.0 + 28 * fall_last_step)
+    assert s0["ahp_mv"] < 0  # never the +30 mV peak voltage
+
+
+def test_dropped_peak_does_not_shrink_kept_windows():
+    """A detected peak that fails the velocity filter is not a spike: window
+    ends are assigned in ``_analyze_spikes`` from the KEPT spikes'
+    thresholds only (BUG-40), so a dropped peak never bounds a window."""
+    array = spike_trace(150.0, [1500, 3000])
+    # A broad, low-velocity hump on the flat recovery tail: find_peaks
+    # detects it (prominence ~3 mV >= 2) but its max dV/dt stays below the
+    # 10 mV/ms velocity threshold, so it is detected but dropped.
+    hump_center = 1800
+    offsets = np.arange(-40, 41)
+    array[hump_center + offsets] += 3.0 * np.exp(-(offsets**2) / (2 * 8.0**2))
+    acq = analyze_acq(150.0, array, velocity_threshold=10.0)
+    assert len(acq._spikes) == 2
+    s0, s1 = acq._spikes
+    # Spike 0's window ends at the kept spike's threshold, exactly as if
+    # the hump had never been detected; its AHP trough is measured.
+    assert s0["end_index"] == int(s1["threshold_index"]) == 2979
+    assert s0["ahp_mv"] == pytest.approx(BASELINE_MV + 150.0 * 0.05 - 5.0)
