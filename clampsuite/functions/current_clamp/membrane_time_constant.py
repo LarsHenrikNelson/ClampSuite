@@ -12,7 +12,7 @@ def membrane_time_constant_min(
     threshold1 = voltages[pulse_start:].min() * (1 - 1 / np.exp(1))
     min_val = voltages[pulse_start:].argmin() + pulse_start
     tau = np.where(voltages[pulse_start:min_val] < threshold1)[0][0]
-    return tau + pulse_start
+    return tau
 
 
 def membrane_time_constant_deltav(
@@ -27,4 +27,4 @@ def membrane_time_constant_deltav(
     threshold2 = deltav * (1 - 1 / np.exp(1))
     min_val = voltages[pulse_start:].argmin() + pulse_start
     tau = np.where(voltages[pulse_start:min_val] < threshold2)[0][0]
-    return tau + pulse_start
+    return tau
