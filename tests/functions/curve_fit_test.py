@@ -28,6 +28,11 @@ Known-behavior notes pinned by these tests:
 - ``fit_iv`` on an empty start/end selection returns an all-NaN
   ``IVCurveOutput`` instead of raising (the scipy-version-dependent
   ``SmallSampleWarning`` is not pinned);
+- ``fit`` accepts an explicit initial guess via ``p0``: it overrides the
+  model's ``_get_initial_params`` and must lie within the effective
+  bounds (an infeasible guess fails to the all-NaN result; before the
+  named parameter existed, ``p0`` reached scipy through ``**kwargs`` and
+  collided with the internally computed one, raising a TypeError);
 - a noiseless exact fit's ``compute_model_metrics`` collapse artifacts
   (zero covariance -> inf condition number, 0/0 NaN correlation matrix
   with a RuntimeWarning) only appear when the optimizer lands
@@ -238,6 +243,62 @@ def test_sexp_decay_get_bounds_matches_data_orientation():
     lb, ub = SExpDecay()._get_bounds(X_MS, y_inc)
     assert lb == pytest.approx([0.0, 0.0, -np.inf])
     assert ub == pytest.approx([amplitude * 2, X_MS[-1], np.inf])
+
+
+def test_sexp_decay_accepts_caller_p0():
+    """An explicit initial guess reaches scipy. ``fit`` used to forward
+    ``**kwargs`` straight to ``curve_fit`` alongside its own ``p0``, so
+    any caller-provided ``p0`` raised ``TypeError: got multiple values
+    for keyword argument 'p0'`` (BUG-41)."""
+    y = -20.0 * np.exp(-X_MS / 5.0) + 0.3
+    default = SExpDecay()
+    default.fit(X_MS, y)
+
+    fit = SExpDecay()
+    params = fit.fit(X_MS, y, p0=(-20.0, 5.0, 0.3))
+
+    assert fit._fit_success
+    assert params.amplitude == pytest.approx(default.params.amplitude)
+    assert params.tau == pytest.approx(default.params.tau)
+    assert params.offset == pytest.approx(default.params.offset)
+
+
+def test_fit_caller_p0_overrides_the_model_default():
+    """Precedence: the caller's ``p0`` wins over ``_get_initial_params``.
+    The model's seed is only consulted when the caller passes none."""
+
+    class SeedSpy(SExpDecay):
+        def _get_initial_params(self, x, y):
+            self.seed_used = True
+            return None
+
+    y = -20.0 * np.exp(-X_MS / 5.0) + 0.3
+
+    default = SeedSpy()
+    default.fit(X_MS, y)
+    assert default.seed_used
+
+    caller = SeedSpy()
+    caller.fit(X_MS, y, p0=(-20.0, 5.0, 0.3))
+    assert not hasattr(caller, "seed_used")
+    assert caller._fit_success
+    assert caller.params.tau == pytest.approx(5.0, rel=1e-3)
+
+
+def test_fit_infeasible_p0_fails_to_nan():
+    """A guess outside the effective bounds is not clipped: scipy rejects
+    it and the fit fails to the all-NaN result per the standard failure
+    contract."""
+    y = -20.0 * np.exp(-X_MS / 5.0) + 0.3
+    fit = SExpDecay()
+    # The amplitude bounds for this decreasing trace are [2 * -20.3, 0.0];
+    # +5.0 lies outside them, so scipy raises before optimizing.
+    params = fit.fit(X_MS, y, p0=(5.0, 5.0, 0.3))
+
+    assert not fit._fit_success
+    assert np.isnan(params.amplitude)
+    assert np.isnan(params.tau)
+    assert np.isnan(params.offset)
 
 
 # --- DExpDecay ------------------------------------------------------------

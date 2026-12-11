@@ -68,8 +68,29 @@ class CurveFitBase(ABC, Generic[T]):
         | tuple[np.ndarray, np.ndarray]
         | tuple[float, float]
         | None = None,
+        p0: tuple | list | np.ndarray | None = None,
         **kwargs,
     ):
+        """Fit the model parameters to ``x``/``y`` data.
+
+        Args:
+            x: x data.
+            y: y data.
+            bounds: Lower and upper parameter bounds. When ``None`` the
+                model's ``_get_bounds`` is used, falling back to scipy's
+                unbounded box.
+            p0: Initial parameter guess. When ``None`` the model's
+                ``_get_initial_params`` is used, falling back to scipy's
+                all-ones default. An explicit guess takes precedence over
+                the model's own and must lie within the effective bounds;
+                an infeasible guess fails the fit to the all-NaN result
+                like any other failure (it is not clipped).
+            **kwargs: Additional keyword arguments forwarded to
+                ``scipy.optimize.curve_fit``.
+
+        Returns:
+            The fitted, or all-NaN on failure, parameter namedtuple.
+        """
         y = np.asarray(y)
         x = np.asarray(x)
         temp_result = self._create_nan_result()
@@ -78,7 +99,8 @@ class CurveFitBase(ABC, Generic[T]):
             self._fit_success = False
             return self._params
         try:
-            p0 = self._get_initial_params(x, y)
+            if p0 is None:
+                p0 = self._get_initial_params(x, y)
             if bounds is None:
                 bounds = self._get_bounds(x, y)
             if bounds is None:
