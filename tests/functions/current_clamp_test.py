@@ -35,6 +35,7 @@ from clampsuite.functions.current_clamp import (
     find_all_spk_widths,
     local_sfa,
     membrane_time_constant_deltav,
+    membrane_time_constant_fit,
     membrane_time_constant_min,
     voltage_sag,
 )
@@ -49,6 +50,7 @@ from clampsuite.functions.current_clamp.spike_threshold import (
 )
 from clampsuite.functions.current_clamp.spike_velocity import spk_velocity
 from clampsuite.functions.current_clamp.spike_width import find_spk_width
+from clampsuite.functions.curve_fit import DExpDecay
 
 FS = 10000.0
 N_SAMPLES = 6000
@@ -637,6 +639,106 @@ def test_membrane_time_constant_scales_with_tau():
     trace = hyperpolarizing_trace(tau_ms=35.05, depth_mv=10.0)
 
     assert membrane_time_constant_min(trace, PULSE_START) == 351
+
+
+def sagging_charge_trace() -> np.ndarray:
+    """Charging transient (tau = 5 ms to -8 mV) plus a -4 mV sag
+    transient (tau = 50 ms). The sag deflection is present from the onset
+    sample, so the crossing estimators fire early (2.3 ms) while the fit
+    recovers the charging tau."""
+    array = np.full(N_SAMPLES, BASELINE_MV, dtype=float)
+    t_ms = np.arange(PULSE_END - PULSE_START) / FS * 1000.0
+    array[PULSE_START:PULSE_END] = (
+        BASELINE_MV - 8.0 * (1 - np.exp(-t_ms / 5.0)) - 4.0 * np.exp(-t_ms / 50.0)
+    )
+    return array
+
+
+def test_membrane_time_constant_fit_recovers_the_tau():
+    """The charging transient is a decaying exponential in absolute
+    voltage (V(t) = V_ss + (V_0 - V_ss) * exp(-t / tau)), so the existing
+    SExpDecay model fits it directly: amplitude = depth, tau = tau_ms,
+    offset = steady state. The crossing estimate seeds the fit."""
+    trace = hyperpolarizing_trace(tau_ms=15.05, depth_mv=10.0)
+    tau0 = membrane_time_constant_min(trace, PULSE_START)
+
+    fit = membrane_time_constant_fit(trace, PULSE_START, PULSE_END, FS / 1000.0, tau0)
+
+    assert fit._fit_success
+    assert fit.params.tau == pytest.approx(15.05, rel=1e-6)
+    assert fit.params.amplitude == pytest.approx(10.0, rel=1e-6)
+    assert fit.params.offset == pytest.approx(BASELINE_MV - 10.0, rel=1e-6)
+
+
+def test_membrane_time_constant_fit_seed_is_clamped():
+    """An onset-sample crossing (tau0 = 0, possible when the response
+    steps within one sample) would seed tau = 0 and kill the fit; a guess
+    beyond the window would be infeasible against scipy's tau bounds.
+    Both are clamped and the fit still recovers the tau."""
+    trace = hyperpolarizing_trace(tau_ms=15.05, depth_mv=10.0)
+
+    for tau0 in (0.0, 1e6):
+        fit = membrane_time_constant_fit(
+            trace, PULSE_START, PULSE_END, FS / 1000.0, tau0
+        )
+        assert fit._fit_success
+        assert fit.params.tau == pytest.approx(15.05, rel=1e-6)
+
+
+def test_membrane_time_constant_fit_degenerate_window():
+    """A fit window shorter than two samples (the peak deflection on the
+    onset sample's successor) returns the unfitted object: the caller
+    sees the standard failed-fit contract instead of an IndexError."""
+    fit = membrane_time_constant_fit(
+        hyperpolarizing_trace(tau_ms=15.05, depth_mv=10.0),
+        PULSE_START,
+        PULSE_START + 1,
+        FS / 1000.0,
+        5.0,
+    )
+
+    assert not fit._fit_success
+    assert np.isnan(fit.params.amplitude)
+    assert np.isnan(fit.params.tau)
+
+
+def test_membrane_time_constant_fit_double_exponential():
+    """``double=True`` fits DExpDecay. On a single-exponential transient
+    the two components degenerate towards each other but tau_slow still
+    carries the charging tau."""
+    trace = hyperpolarizing_trace(tau_ms=15.05, depth_mv=10.0)
+    tau0 = membrane_time_constant_min(trace, PULSE_START)
+
+    fit = membrane_time_constant_fit(
+        trace, PULSE_START, PULSE_END, FS / 1000.0, tau0, double=True
+    )
+
+    assert isinstance(fit, DExpDecay)
+    assert fit._fit_success
+    assert fit.params.tau_slow == pytest.approx(15.05, rel=1e-3)
+
+
+def test_membrane_time_constant_fit_beats_the_crossings_under_sag():
+    """On a sagging trace the crossing estimate fires early (the sag
+    deflection is present from the onset sample: 2.3 ms against a true
+    charging tau of 5 ms); the fit over the trough window blends the
+    charge with the sag tail and lands close to the charging tau."""
+    trace = sagging_charge_trace()
+    sag = voltage_sag(trace, PULSE_START, PULSE_END)
+
+    fit = membrane_time_constant_fit(
+        trace,
+        PULSE_START,
+        int(sag["sag_index"]),
+        FS / 1000.0,
+        membrane_time_constant_min(trace, PULSE_START),
+    )
+
+    assert membrane_time_constant_min(trace, PULSE_START) == 23
+    assert fit._fit_success
+    assert fit.params.tau == pytest.approx(4.2381, rel=1e-3)
+    assert fit.params.amplitude == pytest.approx(6.8796, rel=1e-3)
+    assert fit.params.offset == pytest.approx(-80.8032, rel=1e-3)
 
 
 # ---------------------------------------------------------------------------

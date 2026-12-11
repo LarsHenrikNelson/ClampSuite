@@ -53,6 +53,7 @@ from clampsuite.analysis.current_clamp.epoch import (
     CurrentClampEpoch,
 )
 from clampsuite.functions.current_clamp import ThresholdType
+from clampsuite.functions.curve_fit import DExpDecay
 from clampsuite.loader import ABFLoader, AcquisitionData
 from tests.exp_manager_test import (
     BASELINE_MV,
@@ -102,6 +103,7 @@ def test_config_defaults_and_registry():
     assert config.min_spikes == 1
     assert config.velocity_threshold == 0.0
     assert config.fit_sag_decay == 0
+    assert config.fit_mem_tau == 0
     assert config.fraction_window == (0.5, 1.0)
     assert (
         AnalysisRegistry.get_acq_config("current_clamp")
@@ -131,6 +133,7 @@ def test_analyze_none_uses_default_config():
     assert np.isnan(variables["sag_index"])
     assert np.isnan(variables["mem_tau_min_index"])
     assert variables["sag_fit"] is None
+    assert variables["mem_tau_fit"] is None
     # The fraction-window mean over the second half of a 400 ms pulse.
     assert variables["baseline_stability"] == pytest.approx(0.04020033333277695)
 
@@ -498,6 +501,124 @@ def test_failed_sag_fit_is_not_stored():
     # The sag geometry itself is still reported.
     assert acq["sag_index"] == PULSE_START_INDEX
     assert acq["peak_deflection_mv"] == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Membrane tau curve fit (fit_mem_tau)
+# ---------------------------------------------------------------------------
+
+
+def test_mem_tau_fit_off_by_default():
+    acq = analyze_acq(-50.0, SAG_TRACE)
+    assert acq["mem_tau_fit"] is None
+    x, y = acq.mem_tau_fit_curve()
+    assert x.size == 0 and y.size == 0
+    assert all(not key.startswith("mem_tau_fit") for key in acq.data()[0])
+
+
+def test_mem_tau_fit_single_exponential():
+    """The fit recovers the charging tau on the sag synthetic where the
+    crossing estimates are corrupted by the onset sag step (0.8/2.3 ms
+    against a true charging tau of 5 ms)."""
+    acq = analyze_acq(-50.0, SAG_TRACE, fit_mem_tau=1)
+    fit = acq["mem_tau_fit"]
+    assert fit._fit_success
+    assert fit.params.tau == pytest.approx(4.2381, rel=1e-3)
+    assert fit.params.amplitude == pytest.approx(6.8796, rel=1e-3)
+    assert fit.params.offset == pytest.approx(-80.8032, rel=1e-3)
+
+    x, y = acq.mem_tau_fit_curve()
+    assert x.size == 1166 - PULSE_START_INDEX
+    assert x[0] == pytest.approx(100.0)
+    assert y[0] == pytest.approx(fit.params.amplitude + fit.params.offset, rel=1e-6)
+
+    acq_data, _ = acq.data()
+    assert acq_data["mem_tau_fit_amplitude"] == pytest.approx(fit.params.amplitude)
+    assert acq_data["mem_tau_fit_tau"] == pytest.approx(fit.params.tau)
+    assert acq_data["mem_tau_fit_offset"] == pytest.approx(fit.params.offset)
+
+
+def test_mem_tau_fit_double_exponential():
+    """On the short trough window the double exponential degenerates
+    towards a single one (multiplier ~ 1) but the fit succeeds and every
+    parameter column reaches data()."""
+    acq = analyze_acq(-50.0, SAG_TRACE, fit_mem_tau=2)
+    fit = acq["mem_tau_fit"]
+    assert isinstance(fit, DExpDecay)
+    assert fit._fit_success
+    assert fit.params.tau_slow == pytest.approx(4.2381, rel=1e-3)
+    x, y = acq.mem_tau_fit_curve()
+    assert x.size == 1166 - PULSE_START_INDEX
+    acq_data, _ = acq.data()
+    for key in (
+        "mem_tau_fit_amplitude_fast",
+        "mem_tau_fit_amplitude_slow",
+        "mem_tau_fit_tau_slow",
+        "mem_tau_fit_multiplier",
+        "mem_tau_fit_offset",
+    ):
+        assert key in acq_data
+
+
+def test_failed_mem_tau_fit_is_not_stored():
+    """A response that reaches steady state within one sample leaves a
+    one-sample fit window (the first-half minimum sits right after the
+    onset sample): the fit is not stored instead of crashing or storing
+    NaN parameters (the sag-fit contract)."""
+    step = np.full(N_SAMPLES, BASELINE_MV)
+    step[PULSE_START_INDEX] = BASELINE_MV - 7.9
+    step[PULSE_START_INDEX + 1 : PULSE_END_INDEX] = BASELINE_MV - 8.0
+
+    acq = analyze_acq(-50.0, step, fit_mem_tau=1)
+    assert acq["mem_tau_fit"] is None
+    x, y = acq.mem_tau_fit_curve()
+    assert x.size == 0 and y.size == 0
+    assert all(not key.startswith("mem_tau_fit") for key in acq.data()[0])
+    # The crossing estimators still ran: the onset sample itself is the
+    # first sample below the 1 - 1/e level, so tau reads 0.
+    assert acq["mem_tau_min_index"] == 0
+    assert acq["mem_tau_deltav_index"] == 0
+
+
+def test_abf_mem_tau_fit():
+    """The real -150 pA sweep: the fit over the trough window is well
+    conditioned (r2 ~ 0.99) and sits above the crossing estimates
+    (22.2/26.4 ms), which fire early on the noisy charge."""
+    _, acqs = load_abf(STEP_ABF)
+    sweep = CurrentClampAcquisition(acq_data=acqs[min(acqs)])
+    sweep.analyze(CurrentClampAcquisitionConfig(fit_mem_tau=1))
+    fit = sweep["mem_tau_fit"]
+    assert fit._fit_success
+    assert fit.params.tau == pytest.approx(33.20, rel=1e-2)
+    assert fit.params.amplitude == pytest.approx(19.34, rel=1e-2)
+    assert fit.params.offset == pytest.approx(-79.38, rel=1e-2)
+
+    x, y = sweep.mem_tau_fit_curve()
+    assert x.size == 9267 - 5000
+    assert x[0] == pytest.approx(500.0)
+    assert y[0] == pytest.approx(fit.params.amplitude + fit.params.offset, rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_epoch_mem_tau_fit_columns_flow():
+    """With ``fit_mem_tau`` enabled the fit parameters reach the Acq
+    Parameters table and the epoch summary averages them like any other
+    column."""
+    acqs = {1: make_acq(1, -50.0, SAG_TRACE)}
+    epoch = CurrentClampEpoch(
+        CurrentClampConfig(
+            acquisition_config=CurrentClampAcquisitionConfig(fit_mem_tau=1)
+        )
+    )
+    epoch.load_acquisitions(0, acqs)
+    epoch.analyze()
+    epoch.features()
+
+    row = epoch.df_dict["Acq Parameters"].iloc[0]
+    assert row["Mem Tau Fit Tau"] == pytest.approx(4.2381, rel=1e-3)
+    assert row["Mem Tau Fit Tau"] == pytest.approx(
+        epoch.df_dict["Epoch Parameters"].iloc[0]["Mem Tau Fit Tau"]
+    )
 
 
 def test_rebound_spike_detection():

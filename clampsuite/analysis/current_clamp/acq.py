@@ -15,6 +15,7 @@ from ...functions.current_clamp import (
     dynamic_baseline_start,
     local_sfa,
     membrane_time_constant_deltav,
+    membrane_time_constant_fit,
     membrane_time_constant_min,
     voltage_sag,
 )
@@ -49,6 +50,9 @@ class CurrentClampAcquisitionConfig(BaseAcquisitionConfig):
             considered a spike.
         fit_sag_decay: An integer indicating what type of exponential decay to fit to
             the voltage sag decay. Use 0 if you do not want to fit a decay.
+        fit_mem_tau: An integer indicating what type of exponential to fit to the
+            membrane charging transient. Use 0 if you do not want to fit the
+            transient.
         fraction_window: A tuple containing the start and end *fraction* of the
             pulse injection that you want to get the delta V from. ``start=0.5`` and
             ``end=1.0`` with a pulse of 1 ms will go from 0.5 ms to 1 ms.
@@ -68,6 +72,7 @@ class CurrentClampAcquisitionConfig(BaseAcquisitionConfig):
     min_spikes: int = 1
     velocity_threshold: float = 0.0
     fit_sag_decay: Literal[0, 1, 2] = 0
+    fit_mem_tau: Literal[0, 1, 2] = 0
     fraction_window: tuple[float, float] = (0.5, 1.0)
 
 
@@ -113,6 +118,7 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
         self._analysis_variables["adaptation"] = np.nan
         self._analysis_variables["coefficient_of_variation"] = np.nan
         self._analysis_variables["sag_fit"] = None
+        self._analysis_variables["mem_tau_fit"] = None
 
         # for i in SPIKE_PARAMS:
         #     self._analysis_variables[i] = np.array([])
@@ -125,7 +131,8 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             config: Analysis configuration. Default parameters for the config if passed
                 as ``None`` are min_spike_voltage=0,
                 threshold_method="third_derivative", min_spikes=1,
-                velocity_threshold=0.0, fit_sag_decay=0, fraction_window=(0.5,1.0).
+                velocity_threshold=0.0, fit_sag_decay=0, fit_mem_tau=0,
+                fraction_window=(0.5,1.0).
         """
         if config is None:
             config = CurrentClampAcquisitionConfig()
@@ -190,6 +197,20 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
                 acquisition,
                 self._pulse_start,
             )
+            if config.fit_mem_tau > 0:
+                fit = membrane_time_constant_fit(
+                    acquisition,
+                    self._pulse_start,
+                    int(self._analysis_variables["sag_index"]),
+                    self.acq_data.s_r_c,
+                    self._analysis_variables["mem_tau_min_index"],
+                    double=config.fit_mem_tau == 2,
+                )
+                # A failed fit keeps NaN parameters; storing it would make
+                # the plot helper raise on predict() and put all-NaN
+                # mem_tau_fit_* columns in data() (the sag-fit contract).
+                if fit._fit_success:
+                    self._analysis_variables["mem_tau_fit"] = fit
 
         self._analysis_variables["baseline_stability"] = baseline_stability(
             acquisition, self._pulse_start, self._pulse_end
@@ -444,6 +465,28 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             y = np.array([])
         return x, y
 
+    def mem_tau_fit_curve(self) -> PlotOutput:
+        """Get x/y arrays for plotting the fitted membrane charging curve.
+
+        Returns:
+            A tuple ``(x, y)`` where:
+
+            - ``x``: Array of shape ``(1,n)`` giving the fit times in ms
+            (absolute, from the acquisition start).
+            - ``y``: Array of shape ``(1,n)`` giving the fitted voltage in
+            mV over the charging window.
+        """
+        if self["mem_tau_fit"] is not None:
+            start = self._pulse_start
+            end = int(self["sag_index"])
+            x = np.arange(0, end - start)
+            y = self["mem_tau_fit"].predict(x / self.acq_data.s_r_c)
+            x = (x + start) / self.acq_data.s_r_c
+        else:
+            x = np.array([])
+            y = np.array([])
+        return x, y
+
     def delta_v(self) -> PlotOutput:
         """Get x/y coordinates for plotting the acquisition delta V size. The line
         goes from the baseline to the steady state. The line is centered start of the
@@ -562,6 +605,14 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             sag_fit_data = sag_fit_data.params._asdict()
             sag_fit_data = {f"sag_fit_{k}": v for k, v in sag_fit_data.items()}
             acq_data.update(sag_fit_data)
+
+        mem_tau_fit = acq_data.pop("mem_tau_fit")
+        if mem_tau_fit is not None:
+            mem_tau_fit_data = mem_tau_fit.params._asdict()
+            mem_tau_fit_data = {
+                f"mem_tau_fit_{k}": v for k, v in mem_tau_fit_data.items()
+            }
+            acq_data.update(mem_tau_fit_data)
 
         acq_data["epoch"] = self.acq_data.epoch
         acq_data["acq_number"] = self.acq_data.acq_number

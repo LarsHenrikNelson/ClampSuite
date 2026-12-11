@@ -1,6 +1,7 @@
 from .event import Spike
 from .membrane_time_constant import (
     membrane_time_constant_deltav,
+    membrane_time_constant_fit,
     membrane_time_constant_min,
 )
 from .spike_adaptation import (
