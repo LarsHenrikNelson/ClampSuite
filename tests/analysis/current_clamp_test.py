@@ -415,9 +415,11 @@ def test_sag_detection_and_membrane_tau():
     assert acq["sag_mv"] == pytest.approx(-2.5627284749549233)
     assert acq["delta_v_mv"] == pytest.approx(-8.017998162430473)
     assert acq["delta_v_index"] == 3000
-    # membrane_time_constant_* return absolute indices (1 - 1/e crossings).
-    assert acq["mem_tau_min_index"] == 1023
-    assert acq["mem_tau_deltav_index"] == 1008
+    # membrane_time_constant_* return the tau itself: the sample count
+    # after the pulse start at which the 1 - 1/e crossing occurs (owner
+    # decision 2026-12-11); data() converts it to ms.
+    assert acq["mem_tau_min_index"] == 23
+    assert acq["mem_tau_deltav_index"] == 8
     assert acq["baseline_stability"] == pytest.approx(0.1608013333311078)
 
 
@@ -833,8 +835,8 @@ def test_abf_step_single_sweep_features():
     assert sweep["delta_v_index"] == 10000
     assert sweep["sag_index"] == 9267
     assert sweep["peak_deflection_mv"] == pytest.approx(-23.581921913815798)
-    assert sweep["mem_tau_min_index"] == 5264
-    assert sweep["mem_tau_deltav_index"] == 5222
+    assert sweep["mem_tau_min_index"] == 264
+    assert sweep["mem_tau_deltav_index"] == 222
     assert sweep["baseline_stability"] == pytest.approx(1.7533948819359821)
     assert sweep["rebound_spike"] == 0
     assert sweep["freq_hz"] == 0.0

@@ -620,23 +620,23 @@ def test_coefficient_of_variation():
 
 
 def test_membrane_time_constant_crossings():
-    """tau is the first sample where the deflection exceeds 1 - 1/e of
-    its final depth, returned as an absolute array index. With
+    """tau is the first sample after pulse start where the deflection
+    exceeds 1 - 1/e of its final depth -- the tau itself in samples. With
     tau = 15.05 ms at 10 kHz the 63.2% level is crossed between the
-    15.0 ms and 15.1 ms samples -> 151 samples after pulse start. (The
-    functions used to return the window-relative offset; fixed in the
-    C8a follow-up so the analysis tier's ``*index*`` keys convert to
-    absolute ms correctly.)"""
+    15.0 ms and 15.1 ms samples -> 151. (Owner decision 2026-12-11
+    reverts the C8a absolute-index offset, which made the produced
+    "Mem Tau (ms)" column hold the absolute crossing time instead of the
+    tau.)"""
     trace = hyperpolarizing_trace(tau_ms=15.05, depth_mv=10.0)
 
-    assert membrane_time_constant_min(trace, PULSE_START) == PULSE_START + 151
-    assert membrane_time_constant_deltav(trace, -10.0, PULSE_START) == PULSE_START + 151
+    assert membrane_time_constant_min(trace, PULSE_START) == 151
+    assert membrane_time_constant_deltav(trace, -10.0, PULSE_START) == 151
 
 
 def test_membrane_time_constant_scales_with_tau():
     trace = hyperpolarizing_trace(tau_ms=35.05, depth_mv=10.0)
 
-    assert membrane_time_constant_min(trace, PULSE_START) == PULSE_START + 351
+    assert membrane_time_constant_min(trace, PULSE_START) == 351
 
 
 # ---------------------------------------------------------------------------
