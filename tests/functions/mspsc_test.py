@@ -40,7 +40,12 @@ from clampsuite.functions.mspsc import (
     template_match,
 )
 from clampsuite.functions.mspsc.create_events import EventCriteria, check_event
-from clampsuite.functions.mspsc.event_baseline import find_alt_baseline, find_baseline
+from clampsuite.functions.mspsc.event_baseline import (
+    find_alt_baseline,
+    find_baseline,
+    find_baseline_climb,
+    find_event_baseline,
+)
 from clampsuite.functions.mspsc.event_finding import _rms, noise_mad
 from clampsuite.functions.mspsc.event_peak import _peak_corr, find_peak
 from clampsuite.functions.template_psc import TemplateParams, create_template
@@ -397,6 +402,52 @@ def test_find_baseline_flips_positive_going_events():
     window = -clean_event_array()[185:485]
 
     assert find_baseline(window, 22, FS) == 4
+
+
+@pytest.mark.parametrize("offset", [0.0, -100.0, 40.0])
+def test_find_baseline_climb_lands_on_the_onset_at_any_holding_current(offset):
+    # The onset sits at window index 15; heights are peak-relative, so the
+    # holding current does not move the result.
+    window = clean_event_array()[185:485] + offset
+
+    assert find_baseline_climb(window, 22, FS) == 15
+
+
+def test_find_baseline_climb_on_a_previous_events_tail():
+    array = np.zeros(900)
+    add_event(array, onset=200, amplitude=-25.0, length=60.0)
+    add_event(array, onset=300, amplitude=-20.0, length=40.0)
+    window = array[285:585]
+    peak = int(np.argmin(window[:60]))
+
+    # The tail is still decaying (sloping up) into the second event, so the
+    # climb tops out at the second event's onset, window index 15.
+    assert find_baseline_climb(window, peak, FS) == 15
+
+
+def test_find_baseline_climb_ignores_a_dip_before_the_event():
+    window = clean_event_array()[175:475].copy()
+    window[5:10] = -6.0
+
+    assert find_baseline_climb(window, 32, FS) == 25
+
+
+def test_find_baseline_climb_window_starting_inside_the_rise():
+    # Every pre-peak sample is already past 35% of the amplitude.
+    window = np.array([-10.0, -14.0, -18.0, -20.0, -15.0])
+
+    assert find_baseline_climb(window, 3, FS) == 0
+    assert find_baseline_climb(window, 0, FS) == 0
+
+
+def test_find_event_baseline_dispatches_by_method():
+    window = clean_event_array()[185:485]
+
+    assert find_event_baseline(window, 22, FS) == find_baseline(window, 22, FS)
+    assert find_event_baseline(window, 22, FS, "slope_walk") == 4
+    assert find_event_baseline(window, 22, FS, "climb") == 15
+    with pytest.raises(ValueError, match="Unknown baseline method"):
+        find_event_baseline(window, 22, FS, "nope")  # type: ignore
 
 
 def test_find_alt_baseline_picks_the_last_positive_bump():
