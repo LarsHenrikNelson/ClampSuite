@@ -288,7 +288,7 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
-### 2026-12-17 — C8h ✅
+### 2026-12-17 — C8h ✅ (committed 57a318f)
 
 - Probed with synthetic biphasic loose-patch spikes (60 pA trough sd 0.3 ms, 20 pA peak sd 0.5 ms, 2 pA noise) at 10/20/50 kHz and holding offsets −300…+100 pA, then asked the owner two decisions (decision-log row): `min_width` in ms (0.5) and the offset-free amplitude gate. **BUG-47** (detection), **BUG-48** (presence, units, epoch tables, keys).
 - New `tests/analysis/spontaneous_spikes_test.py` (+34 tests): trough locations and window shape, holding-current independence, the gate at 0/+100 pA, `min_width` across sample rates, noise-only/inverted/edge spikes, `presence` (uniform, burst, default window, trend, NaN cases, no warnings), `waveform_features`, `data()` contract (ms/samples/format_keys, no spikes, re-analysis, requires analysis), plot helpers, epoch tables (incl. empty acquisition and empty epoch). 19 of them fail on the pre-C8h source.
