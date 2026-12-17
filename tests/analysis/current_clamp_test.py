@@ -221,8 +221,8 @@ def test_spiking_frequency_and_sfa():
     assert acq["local_sfa"] == pytest.approx(0.0, abs=1e-20)
     assert acq["divisor_sfa"] == pytest.approx(1.0, rel=1e-9)
     assert acq["ai_sfa"] == pytest.approx(0.0, abs=1e-15)
-    # adaptation_index is t_first / t_second of the absolute spike times.
-    assert acq["adaptation"] == pytest.approx(0.15 / 0.25, abs=1e-12)
+    # adaptation_index is ISI_1 / ISI_2 (was t_first / t_second, 0.15 / 0.25).
+    assert acq["adaptation"] == pytest.approx(1.0, rel=1e-9)
     assert acq["coefficient_of_variation"] == pytest.approx(0.0, abs=1e-15)
     assert acq["rebound_spike"] == 0
     assert acq["baseline_stability"] == pytest.approx(0.15075124999791)
@@ -324,7 +324,7 @@ def test_iei_fit_recovers_decay_for_adapting_train():
     # four spikes only yield three IEIs, so the fit needs this fifth spike.
     acq = analyze_acq(150.0, spike_trace(150.0, [1200, 1800, 2600, 3600, 4800]))
     assert acq["freq_hz"] == pytest.approx(5 / 0.4)
-    assert acq["adaptation"] == pytest.approx(0.12 / 0.18, abs=1e-12)
+    assert acq["adaptation"] == pytest.approx(0.06 / 0.08, rel=1e-9)
     assert acq["divisor_sfa"] == pytest.approx(0.5, rel=1e-9)
     params = acq.iei_fit()
     assert params["amplitude"] == pytest.approx(16.666666666666575, rel=1e-2)

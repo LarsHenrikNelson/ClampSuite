@@ -603,7 +603,9 @@ def test_ai_sfa_value():
 
 
 def test_adaptation_index():
-    assert adaptation_index(np.array([0.1, 0.2, 0.4])) == pytest.approx(0.5)
+    # First ISI over the second; the spike times themselves would give 0.2 / 0.3.
+    assert adaptation_index(np.array([0.2, 0.3, 0.5])) == pytest.approx(0.5)
+    assert adaptation_index(np.array([0.2, 0.3, 0.5]) + 10) == pytest.approx(0.5)
     assert np.isnan(adaptation_index(np.array([0.1, 0.2])))
     assert np.isnan(adaptation_index(np.array([])))
 

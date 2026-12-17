@@ -4,7 +4,6 @@ from typing import Literal
 import numpy as np
 
 from ...functions.current_clamp import (
-    adaptation_index,
     coefficient_of_variation,
     divisor_sfa,
     local_sfa,
@@ -141,7 +140,6 @@ class SpontaneousSpikeAcquisition(BaseAcquisitionAnalysis):
                 np.exp(np.mean(np.log(iei))) if len(iei) > 0 else np.nan
             ),
             "cv": coefficient_of_variation(spike_times),
-            "adaptation_index": adaptation_index(spike_times),
             "divisor_sfa": divisor_sfa(spike_times),
             "local_sfa": local_sfa(spike_times),
         }

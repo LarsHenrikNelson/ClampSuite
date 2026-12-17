@@ -1,20 +1,32 @@
+"""Spike-train adaptation and regularity measures.
+
+Every function takes the spike times of one train (any time unit, sorted
+ascending) and returns a unit-free float. Trains with fewer than three spikes
+(fewer than two inter-spike intervals, ISIs) give NaN.
+"""
+
 import numpy as np
 
 
 def local_sfa(event_times):
-    """
-    The idea for the function was initially inspired by a program called
-    Easy Electropysiology (https://github.com/easy-electrophysiology).
+    """Local variation (LV) of the inter-spike intervals.
 
-    This function calculates the local variance in spike frequency
-    accomadation that was drawn from the paper:
-    Shinomoto, Shima and Tanji. (2003). Differences in Spiking Patterns
-    Among Cortical Neurons. Neural Computation, 15, 2823-2842.
+    Shinomoto, Shima and Tanji (2003). Differences in Spiking Patterns Among
+    Cortical Neurons. Neural Computation, 15, 2823-2842:
 
-    Returns
-    -------
-    None.
+        LV = 3 / (n - 1) * sum((ISI_i - ISI_{i+1})**2 / (ISI_i + ISI_{i+1})**2)
 
+    LV compares each ISI with the next, so it measures local irregularity and is
+    insensitive to slow rate changes. 0 for a perfectly regular train, about 1
+    for a Poisson train, above 1 for bursting. Inspired by Easy Electrophysiology
+    (https://github.com/easy-electrophysiology).
+
+    Args:
+        event_times: Spike times.
+
+    Returns:
+        float: LV; NaN with fewer than three spikes or if two consecutive ISIs are
+        both zero.
     """
 
     if len(event_times) < 3:
@@ -34,9 +46,17 @@ def local_sfa(event_times):
 
 
 def divisor_sfa(event_times):
-    """
-    The idea for the function was initially inspired by a program called
-    Easy Electropysiology (https://github.com/easy-electrophysiology).
+    """Spike frequency adaptation as the first ISI over the last ISI.
+
+    1 for a regular train, below 1 when the train slows down (adapts), above 1
+    when it speeds up. Inspired by Easy Electrophysiology
+    (https://github.com/easy-electrophysiology).
+
+    Args:
+        event_times: Spike times.
+
+    Returns:
+        float: ``ISI_first / ISI_last``; NaN with fewer than three spikes.
     """
     if len(event_times) > 2:
         iei = np.diff(event_times)
@@ -47,13 +67,22 @@ def divisor_sfa(event_times):
 
 
 def ai_sfa(event_times):
-    """
-    This function calculates the spike frequency adaptation. A positive
-    number means that the spikes are speeding up and a negative number
-    means that spikes are slowing down. This function was inspired by the
-    Allen Brain Institutes IPFX analysis program
-    https://github.com/AllenInstitute/ipfx/tree/
-    db47e379f7f9bfac455cf2301def0319291ad361
+    """Adaptation index: mean normalized difference of consecutive ISIs.
+
+    Allen Institute IPFX ``adaptation_index``
+    (https://github.com/AllenInstitute/ipfx/tree/db47e379f7f9bfac455cf2301def0319291ad361):
+
+        AI = mean((ISI_{i+1} - ISI_i) / (ISI_{i+1} + ISI_i))
+
+    0 for a regular train, positive when the ISIs lengthen (the train slows
+    down, i.e. adapts), negative when they shorten (the train speeds up). Bounded
+    in [-1, 1]. Pairs of zero ISIs count as 0.
+
+    Args:
+        event_times: Spike times.
+
+    Returns:
+        float: AI; NaN with fewer than three spikes or if every ISI is zero.
     """
 
     if len(event_times) < 3:
@@ -70,14 +99,41 @@ def ai_sfa(event_times):
 
 
 def adaptation_index(event_times):
+    """Early adaptation as the first ISI over the second ISI.
+
+    Captures adaptation over the first three spikes, where it is usually
+    strongest. 1 for a regular onset, below 1 when the second interval is longer
+    (the train slows down), above 1 when it is shorter (an initial doublet or
+    acceleration). Compare ``divisor_sfa``, which uses the last ISI instead of
+    the second.
+
+    Args:
+        event_times: Spike times.
+
+    Returns:
+        float: ``ISI_1 / ISI_2``; NaN with fewer than three spikes.
+    """
     if len(event_times) > 2:
-        adapt = event_times[0] / event_times[1]
+        ieis = np.diff(event_times)
+        adapt = ieis[0] / ieis[1]
     else:
         adapt = np.nan
     return adapt
 
 
 def coefficient_of_variation(event_times):
+    """Coefficient of variation (CV) of the inter-spike intervals.
+
+    ``std(ISI) / mean(ISI)`` (population standard deviation). 0 for a perfectly
+    regular train, about 1 for a Poisson train. Unlike ``local_sfa`` it is also
+    raised by slow rate changes across the train.
+
+    Args:
+        event_times: Spike times.
+
+    Returns:
+        float: CV; NaN with fewer than three spikes.
+    """
     if len(event_times) > 2:
         iei = np.diff(event_times)
         adapt = np.std(iei) / np.mean(iei)
