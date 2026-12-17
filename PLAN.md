@@ -67,6 +67,7 @@
 | 2026-12-17 | PSC template sign is derived from `invert` (negative for inward, positive for outward); only `|template_params.amplitude|` is used | Owner decision during C8g. The two settings were independent and the default template (+15) was opposite to inward EPSCs, so detection ran on deconvolution side-lobes and `template_match` found nothing. The template's sign can no longer disagree with the event direction |
 | 2026-12-17 | `template_match` stays and is fixed (onset-aligned correlation); PSC screening measures `mini_spacing` from the last *accepted* event; PSC acquisition length is reported in **seconds** (`acq_length_s` / `Acq Length (s)`, epoch `Total time (s)`) | Owner decisions during C8g. Seconds keep the event rate a plain count / length. A rejected candidate no longer suppresses its neighbor |
 | 2026-12-17 | PSC decay-fit windows are **not** bounded for the first event, and stacked events get no special rise/decay handling — a known limitation, not fixed | Owner: bounding decay fits by neighboring events (and handling stacked events whose rise/decay is contaminated by the previous event) is a larger change that needs its own plan; decay fitting itself is still imperfect |
+| 2026-12-17 | PSC decay fitting is rebuilt in stages: **C11a** (per-event fit done properly + isolated-event flag + epoch fit of the average isolated event) → **C11b** (subtract each fitted tail before measuring the next event, for stacked events) → **C11c** (joint multi-event fit; optional, only if C11b proves insufficient on real data) | Owner-approved after the C8g design review. Each stage is usable alone and de-risks the next: C11b's subtraction is only as good as C11a's fits and quality signal. They come after C10 on the board and are not C10 dependencies — the owner decides whether any land before the v0.1.0 tag. Supersedes the "known limitation" row above once C11b lands |
 
 
 
@@ -108,6 +109,9 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
 | C9a | GUI extraction → `clampsuitegui` | C6 | ☐ |
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8, C9a | ☐ |
+| C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
+| C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
+| C11c | PSC joint multi-event fit | C11b | ⏸ optional |
 
 ## 6. Chunk specifications
 
@@ -196,6 +200,29 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 - Packaging sanity: `uv build`; install the wheel in a fresh venv; run the offline suite against it.
 **Done when:** green CI on `main` with tag `v0.1.0`.
 
+### C11a–C11c — PSC decay fitting (staged; design review 2026-12-17)
+
+**Context (state after C8g):** `PostsynapticEvent.curve_fit_decay` (`functions/mspsc/event.py`) fits `SExpDecay`/`DExpDecay` to the **raw** trace from the peak to `min(5·est_tau, next event's baseline)` — the first event is never bounded (the `index > 0` condition in `analysis/postsynaptic/acq.py`). The fit has no starting guess (scipy all-ones p0 → 1 ms τ), a free offset that trades off with τ on short windows, no quality signal (`compute_model_metrics` unused), and every event is fitted in isolation, so a stacked event's baseline/amplitude/rise/decay sit on the previous event's tail. Event windows start at the deconvolution's leading side-lobe (~5 ms before onset), so window-start-aligned averages are misaligned. Validate every stage on synthetic traces with known τ (isolated events **and** stacked pairs at varied spacings, inward and outward) and then on one owner recording.
+
+#### C11a — Per-event fit done properly + isolated events + epoch average fit
+- Per-event fit: subtract the event's baseline; seed `p0` from `est_tau` (and the peak amplitude) via `CurveFitBase.fit(p0=...)`; fix the offset at 0 or bound it tightly; bound **every** event's window by the next event's baseline (including the first); keep the BUG-33 store-on-success pattern; store R² (`compute_model_metrics`) per fit and output it as a column.
+- `isolated` flag per event: no neighbor within a configurable spacing (default ~5·τ, in ms) before or after; output it as a column.
+- Epoch fit: `PostSynapticEpoch` averages **isolated** events aligned on their **peak** (not the window start), and fits the decay of that average once, driven by the currently unused `PostSynapticConfig.curve_fit_decay`; results land in `Epoch Parameters`. Peak-align `avg_event()` too, and replace its hard-coded 150-sample scale window.
+- Tests: known-τ recovery for SExp/DExp on isolated synthetic events (per-event and epoch), first-event bounding, isolated-flag spacing edges, failed-fit fallback, both polarities.
+**Done when:** offline suite green, coverage floor held or raised; `ruff check`, `ruff format --check`, `ty check` exit 0; the C8g decay-limitation decision-log row is updated to say what C11a resolved.
+
+#### C11b — Stacked events: subtract fitted tails before measuring
+- Reorder `PostSynapticAcquisition.analyze()` to detect → screen → (in time order) fit event *n* → subtract its fitted tail from the trace → measure event *n+1* (baseline, amplitude, rise, est. decay, fit) on the residual. Events currently read `self.array` directly and are measured before screening; they need to accept an underlying trend to subtract (e.g. `PostsynapticEvent` taking the residual array or a tail function).
+- Subtract a tail only when C11a's fit succeeded with acceptable quality (R² threshold in the config); otherwise fall back to the uncorrected measurement and flag it.
+- Decide with the owner whether screening runs on corrected or uncorrected measurements (it affects which stacked events survive).
+- Tests: stacked synthetic pairs/triplets at spacings from <1τ to >5τ — corrected amplitudes and taus recover the generator values; isolated events are unchanged versus C11a.
+**Done when:** same gates as C11a; corrected stacked-event measurements match the generator within documented tolerances.
+
+#### C11c — Joint multi-event fit (optional)
+- Only if C11b proves insufficient on real recordings. Group events whose spacing < ~5·τ into clusters; fit the sum of N PSC kernels (`psc_fit.psc_sexp` models rise + decay) seeded with the detected onsets. A cheaper variant: fix the kernel shape from C11a's epoch fit, and the per-event amplitudes become a linear non-negative least-squares problem.
+- `CurveFitBase` assumes a fixed parameter namedtuple per model, so a fit with a variable number of events needs either a separate multi-event fitter returning arrays or a per-cluster model — decide before starting.
+**Done when:** same gates; cluster fits recover generator parameters on synthetic clusters and beat C11b on them.
+
 ## 7. Bug & findings ledger (2026-11-30 audit — cite IDs, don't re-audit)
 
 | ID | Location | Finding | Fixed by |
@@ -256,7 +283,11 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
-### 2026-12-17 — C8g ✅ (commit pending owner review)
+### 2026-12-17 — PLAN amendment: PSC decay-fitting chunks C11a–C11c (no chunk executed)
+
+- Design review of PSC decay fitting after C8g (options: fix the per-event fit, fit the epoch average, subtract fitted tails, joint multi-event fit). The owner approved the staged plan: C11a → C11b → C11c (optional) added to the board and §6, with a decision-log row. They come after C10 and do not block it. No code touched; the next pending chunk remains **C8h**.
+
+### 2026-12-17 — C8g ✅ (committed f41566c..4736733)
 
 - Probed the pipeline with synthetic inward/outward PSC trains for every method × template sign × `invert` combination, then stopped to ask the owner before fixing (four decisions, see the decision log).
 - **BUG-45:** template sign derived from `invert`; `template_match` aligned to the onset (it now detects every event; before it found none); screening is spaced from the last accepted event. **BUG-46:** `acq_length_s`/`Total time (s)` (seconds, per owner), 0 Hz for empty acquisitions, epoch `events()`/`avg_event()`/`features()` survive empty acquisitions and empty epochs, no warnings for single-event acquisitions.
