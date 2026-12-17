@@ -1,5 +1,5 @@
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
@@ -22,6 +22,13 @@ from ..registry import register_acq_config, register_acquisition
 @register_acq_config
 @dataclass(frozen=True)
 class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
+    """Per-acquisition PSC detection parameters.
+
+    ``invert`` selects the event direction: ``False`` for inward (negative-going)
+    currents, ``True`` for outward (positive-going) ones. The analysis derives the
+    template's sign from it, so only ``|template_params.amplitude|`` matters.
+    """
+
     @staticmethod
     def analysis_key() -> str:
         return "psc"
@@ -66,14 +73,15 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         self._config = config
 
         acquisition = self.acq_data.acquisition
+        template_params = self._signed_template(config)
 
         if config.method == "template_match":
-            output = template_match(acquisition, config.template_params)
+            output = template_match(acquisition, template_params)
         else:
             output = deconvolve_array(
                 acquisition,
                 self.acq_data.fs,
-                config.template_params,
+                template_params,
                 config.method,
                 self._decon_filter,
             )
@@ -114,15 +122,12 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
             config.min_decay_time,
             config.decay_rise,
         )
+        # Spacing is measured from the last *accepted* event, so a rejected
+        # candidate cannot suppress its neighbor.
         cleaned_events: list[PostsynapticEvent] = []
-        for index, event in enumerate(postsynaptic_events):
-            if index > 0:
-                check = create_events.check_event(
-                    event, postsynaptic_events[index - 1], criteria
-                )
-            else:
-                check = create_events.check_event(event, None, criteria)
-            if check:
+        for event in postsynaptic_events:
+            previous = cleaned_events[-1] if cleaned_events else None
+            if create_events.check_event(event, previous, criteria):
                 cleaned_events.append(event)
         postsynaptic_events: list[PostsynapticEvent] = cleaned_events
 
@@ -136,6 +141,18 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
             else:
                 event.curve_fit_decay(config.curve_fit_decay, None)
         self._events = postsynaptic_events
+
+    @staticmethod
+    def _signed_template(config: PostSynapticAcquisitionConfig) -> TemplateParams:
+        """Template whose sign matches the event direction set by ``invert``.
+
+        A template of the wrong sign makes deconvolution/correlation peaks
+        negative, leaving detection to side-lobes (deconvolution) or nothing at
+        all (template matching).
+        """
+        amplitude = abs(config.template_params.amplitude)
+        sign = 1 if config.invert else -1
+        return replace(config.template_params, amplitude=sign * amplitude)
 
     def events(self) -> tuple[np.ndarray, np.ndarray]:
         y = []
