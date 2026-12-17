@@ -95,9 +95,17 @@ def deconvolve_array(
 
 
 def template_match(array: np.ndarray, template_params: TemplateParams) -> np.ndarray:
+    """Correlate the signal with a synthetic PSC template.
+
+    Output index ``i`` is the template laid over ``array[i:i + len(template)]``
+    (tail zero-padded), so an event is detected at ``onset - spacer`` — the same
+    alignment as ``deconvolve_array``. (``mode="same"`` centred the template and
+    placed detections ~half a template after the onset, past the event's peak.)
+    The template must have the events' sign for events to correlate positively.
+    """
     template = create_template(**asdict(template_params))
-    template_match = signal.correlate(array, template, mode="same")
-    return template_match
+    full = signal.correlate(array, template, mode="full")
+    return full[template.size - 1 : template.size - 1 + array.size]
 
 
 def _rms(array: np.ndarray) -> tuple[float, float]:

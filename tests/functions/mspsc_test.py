@@ -334,11 +334,11 @@ def test_template_match_shape_and_peak_location():
     corr = template_match(train, TEMPLATE_PARAMS)
 
     assert corr.shape == train.shape
-    # With mode="same" the correlation peaks 142 samples after an event
-    # onset: the event shape (starting at the onset) aligns with the
-    # kernel's shape (starting 15 samples into the kernel) and the
-    # kernel center sits at index 157 (15 + 142).
-    assert int(np.argmax(corr)) == 12000 + 142
+    # Output index i lays the kernel over train[i:]; the kernel's shape
+    # starts after its 15-sample spacer, so the correlation peaks at
+    # onset - spacer — the same alignment as deconvolve_array (C8g; the
+    # old mode="same" centring put it 142 samples after the onset).
+    assert int(np.argmax(corr)) == 12000 - 15
 
 
 # ---------------------------------------------------------------------------
