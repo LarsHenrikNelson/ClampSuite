@@ -62,26 +62,50 @@ class ChirpAcquisition(BaseAcquisitionAnalysis):
         self._analysis_variables["frequency_hz"] = np.nan
         self._analysis_variables["impedance_MOhm"] = np.nan
         self.config: ChirpAcquisitionConfig | None = None
+        self._spectrum: tuple[np.ndarray, np.ndarray] | None = None
 
-    def _load_chirp(self, chirp):
-        if isinstance(chirp, (Path, str)):
-            temp = Path(chirp)
-            chirp = np.loadtxt(
-                temp,
-                delimiter="\t",
-                skiprows=3,
-            )[:, 1:]
-            return chirp
-        else:
-            return chirp
-
-    def analyze(self, config: ChirpAcquisitionConfig) -> None:
-        """Analyzes the ``AcquisitionData``.
+    def _load_chirp(self, chirp: np.ndarray | Path | str) -> np.ndarray:
+        """Loads the chirp stimulus as a 2D array (samples x acquisitions).
 
         Args:
-            config (ChirpAcquisitionConfig): _description_
+            chirp: Array, or path to an .atf file (time column is dropped).
+
+        Returns:
+            np.ndarray: 2D stimulus array. A 1D array is treated as a single chirp
+            shared by every acquisition.
+        """
+        if isinstance(chirp, (Path, str)):
+            chirp = np.loadtxt(Path(chirp), delimiter="	", skiprows=3)[:, 1:]
+        chirp = np.asarray(chirp, dtype=float)
+        if chirp.ndim == 1:
+            chirp = chirp[:, None]
+        return chirp
+
+    def _chirp_for_acq(self, chirp: np.ndarray) -> np.ndarray:
+        """Selects the chirp column for this acquisition number."""
+        if chirp.shape[1] == 1:
+            return chirp[:, 0]
+        column = self.acq_data.acq_number - 1
+        if not 0 <= column < chirp.shape[1]:
+            raise ValueError(
+                f"Acquisition {self.acq_data.acq_number} has no matching chirp "
+                f"column (chirp has {chirp.shape[1]} columns)."
+            )
+        return chirp[:, column]
+
+    def analyze(self, config: ChirpAcquisitionConfig) -> None:
+        """Computes the impedance profile and its summary features.
+
+        Args:
+            config (ChirpAcquisitionConfig): Chirp stimulus and the frequency band
+                (``f0`` to ``f1``) to analyze.
+
+        Raises:
+            ValueError: If ``f0 >= f1``, the band contains no frequency bins, or
+                the chirp has no column for this acquisition.
         """
         self.config = config
+        self._spectrum = None
         freqs, z = self.z()
         self["q"] = z.max() / z[0]
 
@@ -89,32 +113,84 @@ class ChirpAcquisition(BaseAcquisitionAnalysis):
         self["frequency_hz"] = freqs[indx]
         self["impedance_MOhm"] = z[indx]
 
-    def z(self):
+    def z_complex(self) -> tuple[np.ndarray, np.ndarray]:
+        """Complex impedance from the cross-spectral density.
+
+        ``Z(f) = conj(C(f)) * A(f) / |C(f)|^2``: the cross-spectrum of the chirp
+        current ``C`` and the voltage response ``A`` over the chirp power spectrum.
+        The response is assumed to be mV and the chirp pA, so the result is scaled
+        by 1000 to MOhm.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: Frequencies (Hz) inside the
+            ``f0``-``f1`` band and the complex impedance (MOhm) at those
+            frequencies.
+
+        Raises:
+            ValueError: If the config is not loaded, the band is invalid or empty,
+                or the chirp has no column for this acquisition.
+        """
         if self.config is None:
             raise ValueError("Config not loaded. Analyze data first.")
-        # Load data
-        chirp = self._load_chirp(self.config.chirp)
-        chirp_temp = chirp[:, self.acq_data.acq_number - 1]
+        if self._spectrum is not None:
+            return self._spectrum
+        if not self.config.f0 < self.config.f1:
+            raise ValueError(
+                f"f0 ({self.config.f0}) must be less than f1 ({self.config.f1})."
+            )
+        chirp = self._chirp_for_acq(self._load_chirp(self.config.chirp))
         acquisition = self.acq_data.acquisition
-        size = min(acquisition.size, chirp_temp.size)
+        size = min(acquisition.size, chirp.size)
         acquisition = acquisition[:size]
-        chirp_temp = chirp_temp[:size]
+        chirp = chirp[:size]
 
-        # Create Z
         fastest = fft.next_fast_len(size)
-        c_fft = fft.rfft(chirp_temp, n=fastest)
+        c_fft = fft.rfft(chirp, n=fastest)
         a_fft = fft.rfft(acquisition, n=fastest)
-        z = ((np.abs(a_fft) / np.abs(c_fft)) / np.abs(c_fft) ** 2) * 1000
         freqs = fft.rfftfreq(fastest, 1 / self.acq_data.fs)
         mask = (freqs > self.config.f0) & (freqs < self.config.f1)
-        return freqs[mask], z[mask]
+        if not mask.any():
+            raise ValueError(
+                f"No frequency bins between f0={self.config.f0} and "
+                f"f1={self.config.f1} Hz (frequency resolution "
+                f"{self.acq_data.fs / fastest:.4g} Hz, Nyquist "
+                f"{self.acq_data.fs / 2:.4g} Hz)."
+            )
+        c_fft, a_fft = c_fft[mask], a_fft[mask]
+        z = np.conj(c_fft) * a_fft / np.abs(c_fft) ** 2 * 1000
+        self._spectrum = (freqs[mask], z)
+        return self._spectrum
+
+    def z(self) -> tuple[np.ndarray, np.ndarray]:
+        """Impedance magnitude inside the ``f0``-``f1`` band.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: Frequencies (Hz) and ``|Z|`` (MOhm).
+        """
+        freqs, z = self.z_complex()
+        return freqs, np.abs(z)
 
     def data(
         self, output_type: Literal["ms", "samples"] = "ms", format_keys: bool = False
     ) -> tuple[dict, dict]:
+        """Returns the acquisition features and the impedance profile.
+
+        Args:
+            output_type: Unused; kept for the ``BaseAcquisitionAnalysis`` signature.
+            format_keys: Convert the feature keys to display names.
+
+        Returns:
+            tuple[dict, dict]: Scalar features (``q``, ``frequency_hz``,
+            ``impedance_MOhm``) and the ``acq_number``/``frequency_hz``/
+            ``impedance_MOhm`` arrays (one row per frequency bin).
+        """
         acq_data = self._analysis_variables.copy()
         freqs, z = self.z()
-        freq_data = {"frequency_hz": freqs, "impedance_MOhm": z}
+        freq_data = {
+            "acq_number": np.full(freqs.size, self.acq_data.acq_number),
+            "frequency_hz": freqs,
+            "impedance_MOhm": z,
+        }
         if format_keys:
             key_mapper = map_keys(acq_data.keys())
             acq_data = {key_mapper[k]: v for k, v in acq_data.items()}

@@ -72,6 +72,7 @@ class ChirpEpoch(BaseEpochAnalysis[ChirpConfig]):
             self._acquisitions[key] = temp
 
     def features(self):
+        """Builds ``Acq Parameters``, ``Frequency`` and ``Epoch Parameters``."""
         acq_params = []
         frequency_params = []
         for value in self._acquisitions.values():
@@ -80,4 +81,6 @@ class ChirpEpoch(BaseEpochAnalysis[ChirpConfig]):
             frequency_params.append(pd.DataFrame(frequency_data))
         self.df_dict["Acq Parameters"] = pd.DataFrame(acq_params)
         self.df_dict["Frequency"] = pd.concat(frequency_params)
-        self.df_dict["Epoch Parameteres"] = self.df_dict["Acq Parameters"].mean()
+        self.df_dict["Epoch Parameters"] = (
+            self.df_dict["Acq Parameters"].mean().to_frame().T
+        )
