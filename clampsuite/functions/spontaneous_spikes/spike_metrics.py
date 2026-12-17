@@ -14,11 +14,25 @@ class Presence:
     modulation_index: float
 
 
-def modulation_index(binned_data):
-    normalized = binned_data / binned_data.sum()
+def modulation_index(binned_data: np.ndarray) -> float:
+    """Normalized entropy deficit of binned spike counts.
+
+    0 when the spikes are spread evenly over the bins, 1 when they all fall in one
+    bin. Empty bins contribute nothing to the entropy (``0 * log(0) = 0``).
+
+    Args:
+        binned_data: Spike count per bin (at least two bins).
+
+    Returns:
+        float: Modulation index; NaN when there are no spikes.
+    """
+    total = binned_data.sum()
+    if total == 0:
+        return np.nan
+    normalized = binned_data[binned_data > 0] / total
     max_entropy = np.log(len(binned_data))
-    mi = (max_entropy - (-np.sum(normalized * np.log(normalized)))) / max_entropy
-    return mi
+    entropy = -np.sum(normalized * np.log(normalized))
+    return float((max_entropy - entropy) / max_entropy)
 
 
 def presence(
@@ -27,20 +41,23 @@ def presence(
     max_time: float | None = None,
     nbins: int = 10,
 ) -> Presence:
-    """Modified version of AllenInstitutes spike presence. Runs a regression to test
-    the slope since we want a slope close to zero.
+    """Modified version of the Allen Institute's spike presence ratio.
+
+    The recording is split into ``nbins`` equal bins. Besides the fraction of bins
+    containing a spike, a regression of the spike counts against the bin number
+    tests for a trend (a stable recording has a slope close to zero) and the
+    modulation index measures how unevenly the spikes are spread.
 
     Args:
-        spike_times: spike_times in ms.
-        min_time: The minimum time in ms of the recording. Defaults is min(spike_times)
-            if None.
-        min_time: The maximum time in ms of the recording. Defaults is max(spike_times)
-            if None.
-        nbins: Number of bins for binning data. Defualts to 10.
+        spike_times: Spike times, in the same unit as ``min_time``/``max_time``.
+        min_time: Start of the recording. Defaults to ``min(spike_times)`` if None.
+        max_time: End of the recording. Defaults to ``max(spike_times)`` if None.
+        nbins: Number of bins. Must be more than 2; fewer gives all-NaN output.
+            Defaults to 10.
 
     Returns:
-        Presence: Dataclass containing the presence ratio, slope fit of binned data and
-            the deviatio
+        Presence: Presence ratio, regression slope and p-value of the binned
+            counts, and modulation index. All NaN when there are no spikes.
     """
     if len(spike_times) == 0:
         return Presence(
@@ -52,9 +69,9 @@ def presence(
     if min_time is None:
         min_time = min(spike_times)
     if max_time is None:
-        max_time = min(spike_times)
+        max_time = max(spike_times)
     if nbins > 2:
-        bins = np.linspace(min_time, max_time, num=nbins)
+        bins = np.linspace(min_time, max_time, num=nbins + 1)
         h, _ = np.histogram(spike_times, bins=bins)
         reg_out = stats.linregress(np.arange(h.size), h)
         output = Presence(

@@ -12,21 +12,14 @@ from .acq import SpontaneousSpikeAcquisition, SpontaneousSpikeAcquisitionConfig
 @register_epoch_config
 @dataclass(frozen=True)
 class SpontaneousSpikeConfig(BaseConfig):
-    """Configuration for current clamp epoch and acquisition analysis.
+    """Configuration for spontaneous spike epoch and acquisition analysis.
 
-    Serves as the single source of truth for current clamp analysis
-    parameters. Instances are immutable and can be used for GUI
-    generation and passed through ``ExpManager``.
+    Instances are immutable and can be used for GUI generation and passed
+    through ``ExpManager``.
 
     Attributes:
         acquisition_config: Parameters controlling per-acquisition
             spike detection and feature extraction.
-        iv_start: Start time (s) of the window used to fit the I-V
-            curve. If ``None``, the fit uses the full trace.
-        iv_end: End time (s) of the window used to fit the I-V curve.
-            If ``None``, the fit uses the full trace.
-        rectify: Whether to fit the I-V curve as a rectifying
-            (piecewise) relationship rather than a single line.
     """
 
     # Acquisition-level parameters
@@ -42,12 +35,11 @@ class SpontaneousSpikeConfig(BaseConfig):
 @register_epoch
 @dataclass
 class SpontaneousSpikeEpoch(BaseEpochAnalysis[SpontaneousSpikeConfig]):
-    """Aggregates current clamp acquisitions into epoch-level features.
+    """Collects spontaneous (loose-patch) spike acquisitions into epoch tables.
 
-    A ``SpontaneousSpikeEpoch`` represents one or many recordings (e.g. a family of
-    current-step sweeps) and computes summary statistics across all
-    acquisitions in that protocol, including rheobase, sag, f-I curve
-    fits, and I-V curve fits.
+    ``features()`` builds an ``Acq Parameters`` table (one row per acquisition)
+    and a ``Spike Parameters`` table (one row per spike, with its
+    ``Acq Number``).
 
     Attributes:
         config: Configuration for acquisition- and epoch-level
@@ -73,7 +65,7 @@ class SpontaneousSpikeEpoch(BaseEpochAnalysis[SpontaneousSpikeConfig]):
         Args:
             epoch_id (int): Epoch that the acquisitions belong to.
             acquisitions (dict[int, AcquisitionData]): Acquisitions used for the
-            current clamp analysis.
+            spontaneous spike analysis.
         """
         self.epoch_id = epoch_id
         for key, value in acquisitions.items():
@@ -81,6 +73,7 @@ class SpontaneousSpikeEpoch(BaseEpochAnalysis[SpontaneousSpikeConfig]):
             self._acquisitions[key] = temp
 
     def features(self):
+        """Builds the ``Acq Parameters`` and ``Spike Parameters`` tables."""
         spk_params = []
         acq_params = []
         for value in self._acquisitions.values():
@@ -88,7 +81,9 @@ class SpontaneousSpikeEpoch(BaseEpochAnalysis[SpontaneousSpikeConfig]):
             spk_params.append(pd.DataFrame(spk_data))
             acq_params.append(acq_data)
 
-        spk_params = pd.DataFrame(spk_params)
+        spk_params = (
+            pd.concat(spk_params, ignore_index=True) if spk_params else (pd.DataFrame())
+        )
         key_mapping = map_keys(spk_params.columns)
         spk_params = spk_params.rename(columns=key_mapping)
 
