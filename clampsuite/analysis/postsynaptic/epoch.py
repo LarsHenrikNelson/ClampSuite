@@ -8,7 +8,11 @@ from ...functions.utilities import map_keys
 from ...loader.acquisition_data import AcquisitionData
 from ..base import BaseConfig, BaseEpochAnalysis
 from ..registry import register_epoch, register_epoch_config
-from .acq import PostSynapticAcquisition, PostSynapticAcquisitionConfig
+from .acq import (
+    PostSynapticAcquisition,
+    PostSynapticAcquisitionConfig,
+    _mean_and_log_mean,
+)
 
 
 @register_epoch_config
@@ -109,15 +113,22 @@ class PostSynapticEpoch(BaseEpochAnalysis):
         """Compiles all events in each acquisition.
 
         Returns:
-            tuple[np.ndarray, np.ndarray]: PSC events
+            tuple[np.ndarray, np.ndarray]: PSC events, one row per event; empty
+            arrays when no acquisition has events.
         """
         x = []
         y = []
         for value in self._acquisitions.values():
             assert isinstance(value, PostSynapticAcquisition)
             x_, y_ = value.events()
+            # Acquisitions without events return 1-D empty arrays that cannot be
+            # stacked with the 2-D event arrays.
+            if y_.size == 0:
+                continue
             x.append(x_)
             y.append(y_)
+        if not y:
+            return np.array([]), np.array([])
         x = np.concat(x)
         y = np.concat(y)
         return x, y
@@ -129,9 +140,11 @@ class PostSynapticEpoch(BaseEpochAnalysis):
             scale (bool, optional): _description_. Defaults to False.
 
         Returns:
-            np.ndarray: Average PSC event
+            np.ndarray: Average PSC event; empty when there are no events.
         """
         _, y = self.events()
+        if y.size == 0:
+            return y
         if scale:
             ymin = y[:, :150].min(axis=1, keepdims=True)
             ymax = y[:, :150].max(axis=1, keepdims=True)
@@ -143,12 +156,16 @@ class PostSynapticEpoch(BaseEpochAnalysis):
         """Creates the ``Epoch Parameters`` dataframe"""
         event_params = self.df_dict["Event Parameters"]
         acq_params = self.df_dict["Acq Parameters"]
-        ep_data = event_params.mean().to_frame().T
-        ep_data = ep_data.drop(columns=["Acq Number"])
-        iei = event_params.groupby("Acq Number")["Peak (ms)"].diff().values
-        iei = iei[~np.isnan(iei)]
-        ep_data["IEI (ms)"] = np.mean(iei)
-        ep_data["exp(log(IEI (ms)))"] = np.exp(np.mean(np.log(iei)))
+        if event_params.empty:
+            # No acquisition had events: there are no event features to average.
+            ep_data = pd.DataFrame(index=pd.RangeIndex(1))
+            iei = np.array([])
+        else:
+            ep_data = event_params.mean().to_frame().T
+            ep_data = ep_data.drop(columns=["Acq Number"])
+            iei = event_params.groupby("Acq Number")["Peak (ms)"].diff().values
+            iei = iei[~np.isnan(iei)]
+        ep_data["IEI (ms)"], ep_data["exp(log(IEI (ms)))"] = _mean_and_log_mean(iei)
         ep_data["Freq (Hz)"] = np.mean(acq_params["Freq (Hz)"])
-        ep_data["Total time (ms)"] = acq_params["Acq Length (ms)"].sum()
+        ep_data["Total time (s)"] = acq_params["Acq Length (s)"].sum()
         self.df_dict["Epoch Parameters"] = ep_data

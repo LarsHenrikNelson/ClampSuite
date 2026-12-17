@@ -27,6 +27,7 @@ def map_keys(keys: Iterable) -> dict:
         "pa": "(pA)",
         "hz": "(Hz)",
         "ms": "(ms)",
+        "s": "(s)",
         "pa/ms": "(pA/ms)",
         "mv/ms": "(mV/ms)",
         "index": "(ms)",

@@ -177,12 +177,14 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         if self._config is None:
             raise ValueError("No config detected. Run analysis first.")
         acq_data = {}
+        # Seconds, so the event frequency is a plain count / length.
         acq_time = len(self.acq_data.acquisition) / self.acq_data.fs
-        acq_data["acq_length_ms"] = acq_time
+        acq_data["acq_length_s"] = acq_time
         acq_data["acq_number"] = self.acq_data.acq_number
         event_data = defaultdict(list)
 
         if len(self._events) < 1:
+            acq_data["freq_hz"] = 0.0
             if format_keys:
                 key_mapper = map_keys(acq_data.keys())
                 acq_data = {key_mapper[k]: v for k, v in acq_data.items()}
@@ -201,12 +203,10 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         acq_data["freq_hz"] = len(self._events) / (acq_time)
 
         iei = np.diff(event_data["peak_ms"])
-        acq_data["iei_ms"] = np.mean(iei)
-        acq_data["exp(log(iei_ms))"] = np.exp(np.mean(np.log(iei)))
+        acq_data["iei_ms"], acq_data["exp(log(iei_ms))"] = _mean_and_log_mean(iei)
         for i in ["est_tau_ms", "rise_time_ms", "amplitude_pa", "rise_rate_pa/ms"]:
             temp = event_data[i][(event_data[i] > 0) & ~np.isnan(event_data[i])]
-            acq_data[i] = np.mean(temp)
-            acq_data[f"{i}_log"] = np.exp(np.mean(np.log(temp)))
+            acq_data[i], acq_data[f"{i}_log"] = _mean_and_log_mean(temp)
 
         if format_keys:
             key_mapper = map_keys(acq_data.keys())
@@ -214,3 +214,10 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
             key_mapper = map_keys(event_data.keys())
             event_data = {key_mapper[k]: v for k, v in event_data.items()}
         return acq_data, event_data
+
+
+def _mean_and_log_mean(values: np.ndarray) -> tuple[float, float]:
+    """Arithmetic and geometric mean; NaN (without warnings) when empty."""
+    if values.size == 0:
+        return np.nan, np.nan
+    return float(np.mean(values)), float(np.exp(np.mean(np.log(values))))

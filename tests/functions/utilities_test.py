@@ -59,6 +59,7 @@ def test_map_keys_formats_real_analysis_tier_keys():
         "number",
         "hw",
         "iei_cv",
+        "acq_length_s",
     ]
     mapping = map_keys(keys)
     assert mapping == {
@@ -78,6 +79,7 @@ def test_map_keys_formats_real_analysis_tier_keys():
         "number": "Number",
         "hw": "HW",
         "iei_cv": "IEI CV",
+        "acq_length_s": "Acq Length (s)",
     }
 
 
