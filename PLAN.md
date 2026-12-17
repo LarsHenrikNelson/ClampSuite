@@ -51,7 +51,7 @@
 | 2026-11-30 | uv-only toolchain ("uv-verse") | All packaging/lint/testing/type-check via uv + pyproject |
 | 2026-11-30 | Sphinx docs overhaul deferred | Docs very outdated; ignored for now |
 | 2026-11-30 | PySide6 stays a hard dependency | Keeps `python -m clampsuite` launching; extras split optional later |
-| 2026-11-30 | Delivery in byte-sized chunks | One chunk = one Cline session = one commit |
+| 2026-11-30 | Delivery in byte-sized chunks | One chunk = one Claude Code session = one commit |
 | 2026-12-01 | Type checker is `ty` (Astral), not mypy | Owner preference; C6 rewritten for ty. mypy mentions in the C0/C3 specs and session log are historical records, not targets |
 | 2026-12-01 | GUI extraction to a separate `clampsuitegui` package BEFORE v0.1.0 | PyPI tops out at 0.0.4 and dev_ref was never merged/released, so the first modernized release can be GUI-free; import graph verified one-directional (GUI→core only; nothing in tested core imports `gui`/`acq`/`final_analysis` — only `__main__.py`, which moves too). Removes all three frozen zones + PySide6/pyqtgraph from core. Supersedes the 2026-11-30 "PySide6 stays a hard dependency" row |
 | 2026-12-01 | Versioning = plain SemVer; dev_ref releases as `0.1.0` | `0.1.0` was never published, so no collision; 0.0.4 → 0.1.0 correctly signals the breaking overhaul (ExpManager API, filters→Preprocessors, acq→analysis, GUI moved out). The orphaned 0.0.5 CHANGELOG section folds into 0.1.0; `__init__.py` stays the single version source (BUG-10 resolves to that number). Post-release: breaking changes bump MINOR; never reuse/release numbers twice |
