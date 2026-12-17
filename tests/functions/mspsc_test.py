@@ -450,6 +450,22 @@ def test_find_event_baseline_dispatches_by_method():
         find_event_baseline(window, 22, FS, "nope")  # type: ignore
 
 
+@pytest.mark.parametrize("invert", [False, True])
+@pytest.mark.parametrize(("method", "expected"), [("slope_walk", 189), ("climb", 200)])
+def test_postsynaptic_event_baseline_method(invert, method, expected):
+    sign = -1 if invert else 1
+    event = PostsynapticEvent(
+        array=sign * clean_event_array(),
+        fs=FS,
+        start_index=185,
+        event_length=30.0,
+        invert=invert,
+        baseline_method=method,
+    )
+    event.analyze()
+    assert event["baseline_index"] == expected
+
+
 def test_find_alt_baseline_picks_the_last_positive_bump():
     window = np.zeros(100)
     window[20] = 0.5

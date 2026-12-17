@@ -4,7 +4,7 @@ import numpy as np
 
 from ...functions.curve_fit import DExpDecay, DExpDecayFit, SExpDecay, estimate_decay
 from ...functions.general import regress_subset
-from .event_baseline import find_baseline
+from .event_baseline import BaselineMethods, find_event_baseline
 from .event_peak import find_peak
 
 
@@ -30,8 +30,10 @@ class PostsynapticEvent:
         start_index: int,
         event_length: float,
         invert: bool = False,
+        baseline_method: BaselineMethods = "slope_walk",
     ):
         self.array = array
+        self.baseline_method = baseline_method
         self.event_length = event_length
         self.s_r_c = fs / 1000
         self.fs = fs
@@ -77,8 +79,11 @@ class PostsynapticEvent:
 
     def find_baseline(self):
         peak = self["peak_index"] - self["start_index"]
-        baseline = find_baseline(
-            self._event_array() * self._invert_sign(), int(peak), self.fs
+        baseline = find_event_baseline(
+            self._event_array() * self._invert_sign(),
+            int(peak),
+            self.fs,
+            self.baseline_method,
         )
         self["baseline_index"] = int(baseline + self["start_index"])
 

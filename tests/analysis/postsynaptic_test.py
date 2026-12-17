@@ -125,6 +125,35 @@ def test_template_sign_follows_invert(invert, expected, amplitude):
     assert signed.decay_tau == config.template_params.decay_tau
 
 
+@pytest.mark.parametrize("baseline_method", ["slope_walk", "climb"])
+def test_baseline_method_reaches_every_event(baseline_method):
+    acq = analyzed(psc_trace(-1), baseline_method=baseline_method)
+
+    assert acq._events
+    for event in acq._events:
+        assert event.baseline_method == baseline_method
+
+
+def test_climb_baseline_ignores_the_holding_current():
+    # The accepted events and their baselines are identical at any holding
+    # current, and each baseline sits within 0.5 ms of its (exact) synthetic
+    # onset. (The first event is screened out by min_rise_time: noise puts its
+    # peak 0.4 ms after the onset. "slope_walk" keeps it only because it places
+    # the baseline ~0.8 ms early; at -100 pA it instead loses the 8000 event.)
+    # Positive holding currents are not tested: the peak finder's
+    # zero-referenced sign checks (event_peak.py) lose every event at +40 pA
+    # with either baseline method.
+    results = []
+    for offset in [0.0, -50.0, -100.0]:
+        acq = analyzed(psc_trace(-1) + offset, baseline_method="climb")
+        results.append([int(event["baseline_index"]) for event in acq._events])
+
+    assert results[0] == results[1] == results[2]
+    assert len(results[0]) == len(ONSETS) - 1
+    for onset, baseline in zip(ONSETS[1:], results[0], strict=True):
+        assert abs(baseline - onset) <= 5
+
+
 # ---------------------------------------------------------------------------
 # Detection
 # ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ from typing import Literal
 import numpy as np
 
 from ...functions.mspsc import (
+    BaselineMethods,
     EventMethods,
     PostsynapticEvent,
     create_events,
@@ -27,6 +28,11 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     ``invert`` selects the event direction: ``False`` for inward (negative-going)
     currents, ``True`` for outward (positive-going) ones. The analysis derives the
     template's sign from it, so only ``|template_params.amplitude|`` matters.
+
+    ``baseline_method`` picks the event-baseline finder: ``"slope_walk"`` (the
+    original algorithm, default) or ``"climb"`` (walks back up the rise to the
+    pre-event top and returns the knee where the drop begins; independent of the
+    holding current). Both are kept so they can be compared on real data.
     """
 
     @staticmethod
@@ -45,6 +51,7 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     invert: bool = False
     method: EventMethods = "weiner"
     curve_fit_decay: Literal[0, 1, 2] = 0
+    baseline_method: BaselineMethods = "slope_walk"
 
 
 @register_acquisition
@@ -100,6 +107,7 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
                     start_index=peak,
                     event_length=config.event_length,
                     invert=config.invert,
+                    baseline_method=config.baseline_method,
                 )
                 event.find_peak()
                 event_peak: int | float = event["peak_index"]
