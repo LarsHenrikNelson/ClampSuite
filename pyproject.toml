@@ -114,5 +114,5 @@ omit = [
 # analysis/loader/preprocess >= 70 %) are tracked in PLAN.md; loader and the
 # functions stragglers reach their floors in C8h/C8i/C10. fail_under is an
 # integer because coverage's default precision rounds the comparison.
-fail_under = 78
+fail_under = 82
 

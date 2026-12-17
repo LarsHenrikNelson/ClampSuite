@@ -1,0 +1,409 @@
+"""Tests for the postsynaptic (mini/spontaneous PSC) analysis tier (C8g).
+
+Synthetic acquisitions (fs = 10 kHz) carry six PSCs built with ``create_template``
+(rise 0.5 ms, decay 5 ms, 20 pA, no spacer) at fixed onsets, on seeded Gaussian
+noise (1 pA). Inward events are negative-going; outward events (``invert=True``)
+are positive-going.
+
+Regressions pinned here:
+
+- outward-current detection (commit 95ac9a0): ``invert=True`` finds every outward
+  event and measures it in the raw frame;
+- the template's sign is derived from ``invert`` — before C8g a template of the
+  wrong sign left deconvolution to detect side-lobes and template matching to
+  detect nothing;
+- ``template_match`` detections align to the event onset (``mode="same"`` put them
+  past the event peak, so every candidate failed screening);
+- screening measures ``mini_spacing`` from the last *accepted* event;
+- ``acq_length_s`` is in seconds; empty and single-event acquisitions/epochs
+  produce NaN/0 summaries instead of crashing or warning.
+"""
+
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from clampsuite.analysis.postsynaptic import acq as psc_acq
+from clampsuite.analysis.postsynaptic.acq import (
+    PostSynapticAcquisition,
+    PostSynapticAcquisitionConfig,
+)
+from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig, PostSynapticEpoch
+from clampsuite.analysis.registry import AnalysisRegistry
+from clampsuite.functions.template_psc import TemplateParams, create_template
+from clampsuite.loader.acquisition_data import AcquisitionData
+
+FS = 10000.0
+S_R_C = FS / 1000
+N = 20000
+ONSETS = [2000, 5000, 8000, 11000, 14000, 17000]
+EVENT_AMP = 20.0
+DECAY_TAU_MS = 5.0
+METHODS = ["weiner", "fft", "template_match"]
+
+# The empty-acquisition fixture is an all-zero trace; ``find_events``' trimmed rms
+# of it is the empty-slice NaN pinned in the C8b mspsc tests.
+EMPTY_SLICE = pytest.mark.filterwarnings(
+    "ignore:Mean of empty slice:RuntimeWarning",
+    "ignore:invalid value encountered:RuntimeWarning",
+)
+
+
+def psc_trace(sign: int = -1, onsets=ONSETS, seed: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    y = rng.normal(0, 1.0, N)
+    kernel = create_template(
+        amplitude=sign * EVENT_AMP,
+        rise_tau=0.5,
+        decay_tau=DECAY_TAU_MS,
+        spacer=0,
+        length=40,
+    )
+    for onset in onsets:
+        y[onset : onset + kernel.size] += kernel[: N - onset]
+    return y
+
+
+def make_acq(array: np.ndarray, acq_number: int = 1) -> AcquisitionData:
+    return AcquisitionData(
+        acq_number=acq_number,
+        array=array,
+        epoch=0,
+        name=f"psc_{acq_number}",
+        pulse_pattern=0,
+        rc_amp=0.0,
+        rc_check_pulse_end_index=0,
+        rc_check_pulse_start_index=0,
+        _fs=FS,
+        time_stamp=0.0,
+        pulse_segments=[],
+        units="pA",
+    )
+
+
+def analyzed(array: np.ndarray, **config) -> PostSynapticAcquisition:
+    acq = PostSynapticAcquisition(acq_data=make_acq(array))
+    acq.analyze(PostSynapticAcquisitionConfig(**config))
+    return acq
+
+
+def peak_indices(acq: PostSynapticAcquisition) -> list[int]:
+    return [int(event["peak_index"]) for event in acq._events]
+
+
+def assert_one_peak_per_onset(acq: PostSynapticAcquisition):
+    peaks = peak_indices(acq)
+    assert len(peaks) == len(ONSETS)
+    # The template peaks ~1 ms after its onset; noise moves it a few samples.
+    for onset, peak in zip(ONSETS, peaks, strict=True):
+        assert onset < peak <= onset + 15
+
+
+# ---------------------------------------------------------------------------
+# Registry and config
+# ---------------------------------------------------------------------------
+
+
+def test_registry_and_keys():
+    assert PostSynapticAcquisition.analysis_key() == "psc"
+    assert PostSynapticAcquisitionConfig.analysis_key() == "psc"
+    assert PostSynapticConfig.analysis_key() == "psc"
+    assert PostSynapticEpoch.analysis_key() == "psc"
+    assert AnalysisRegistry.get_epoch("psc") is PostSynapticEpoch
+
+
+@pytest.mark.parametrize(("invert", "expected"), [(False, -15.0), (True, 15.0)])
+@pytest.mark.parametrize("amplitude", [15.0, -15.0])
+def test_template_sign_follows_invert(invert, expected, amplitude):
+    config = PostSynapticAcquisitionConfig(
+        template_params=TemplateParams(amplitude=amplitude), invert=invert
+    )
+    signed = PostSynapticAcquisition._signed_template(config)
+    assert signed.amplitude == expected
+    assert signed.decay_tau == config.template_params.decay_tau
+
+
+# ---------------------------------------------------------------------------
+# Detection
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_inward_events_detected_with_default_config(method):
+    acq = analyzed(psc_trace(-1), method=method)
+
+    assert_one_peak_per_onset(acq)
+    for event in acq._events:
+        assert acq.acq_data.acquisition[event["peak_index"]] < -10
+        assert event["baseline_index"] < event["peak_index"]
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_outward_events_detected_with_invert(method):
+    """Regression for the outward-current fix (95ac9a0)."""
+    acq = analyzed(psc_trace(+1), method=method, invert=True)
+
+    assert_one_peak_per_onset(acq)
+    array = acq.acq_data.acquisition
+    for event in acq._events:
+        assert array[event["peak_index"]] > array[event["baseline_index"]] + 10
+    _, event_data = acq.data()
+    np.testing.assert_allclose(event_data["amplitude_pa"], EVENT_AMP, atol=4)
+    np.testing.assert_allclose(event_data["est_tau_ms"], DECAY_TAU_MS, atol=1.5)
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("sign, invert", [(-1, False), (+1, True)])
+def test_template_amplitude_sign_does_not_change_detection(method, sign, invert):
+    results = [
+        peak_indices(
+            analyzed(
+                psc_trace(sign),
+                method=method,
+                invert=invert,
+                template_params=TemplateParams(amplitude=amplitude),
+            )
+        )
+        for amplitude in (15.0, -15.0)
+    ]
+    assert results[0] == results[1]
+    assert len(results[0]) == len(ONSETS)
+
+
+def test_template_match_detects_at_the_event_onset(monkeypatch):
+    """The correlation peak lands at onset - spacer, before the event peak."""
+    seen = {}
+    original = psc_acq.find_events
+
+    def spy(output, *args):
+        peaks = original(output, *args)
+        seen["peaks"] = peaks
+        return peaks
+
+    monkeypatch.setattr(psc_acq, "find_events", spy)
+    acq = analyzed(psc_trace(-1), method="template_match")
+
+    spacer = int(TemplateParams().spacer * S_R_C)
+    for onset in ONSETS:
+        nearest = seen["peaks"][np.argmin(np.abs(seen["peaks"] - onset))]
+        assert abs(nearest - (onset - spacer)) <= 5
+    assert_one_peak_per_onset(acq)
+
+
+def test_screening_spaces_from_the_last_accepted_event(monkeypatch):
+    calls = []
+    accepted = []
+
+    def reject_every_other(event, previous, criteria):
+        calls.append(previous)
+        keep = len(calls) % 2 == 1
+        if keep:
+            accepted.append(event)
+        return keep
+
+    monkeypatch.setattr(psc_acq.create_events, "check_event", reject_every_other)
+    acq = analyzed(psc_trace(-1))
+
+    assert calls[0] is None
+    # Each candidate is compared with the last accepted event, never with the
+    # rejected candidate just before it.
+    for index in range(1, len(calls)):
+        assert calls[index] is accepted[(index - 1) // 2]
+    assert acq._events == accepted
+
+
+def test_events_too_close_to_the_end_are_skipped():
+    # 30 ms windows cannot fit after an onset 2 ms before the end.
+    acq = analyzed(psc_trace(-1, onsets=[5000, N - 20]))
+    assert peak_indices(acq) == [peak_indices(acq)[0]]
+    assert 5000 < peak_indices(acq)[0] <= 5015
+
+
+# ---------------------------------------------------------------------------
+# Plot helpers and decay fits
+# ---------------------------------------------------------------------------
+
+
+def test_plot_helpers_shapes():
+    acq = analyzed(psc_trace(-1))
+    n_events = len(ONSETS)
+    window = int(30 * S_R_C)
+
+    x, y = acq.events()
+    assert x.shape == y.shape == (n_events, window)
+    px, py = acq.peaks()
+    bx, by = acq.baselines()
+    assert px.shape == py.shape == bx.shape == by.shape == (n_events,)
+    np.testing.assert_allclose(px, np.array(peak_indices(acq)) / S_R_C)
+    assert np.all(bx < px)
+    assert np.all(py < by)
+
+
+@pytest.mark.parametrize(
+    ("fit_type", "fit_keys"),
+    [(0, set()), (1, {"fit_amplitude", "fit_tau", "fit_offset"})],
+)
+def test_curve_fit_decay_adds_fit_columns(fit_type, fit_keys):
+    acq = analyzed(psc_trace(-1), curve_fit_decay=fit_type)
+    _, event_data = acq.data()
+
+    assert {k for k in event_data if k.startswith("fit_")} == fit_keys
+    if fit_type:
+        np.testing.assert_allclose(event_data["fit_tau"], DECAY_TAU_MS, atol=1.5)
+        x, y = acq._events[0].decay()
+        assert x.size == y.size > 0
+
+
+# ---------------------------------------------------------------------------
+# data()
+# ---------------------------------------------------------------------------
+
+
+def test_data_requires_analysis():
+    acq = PostSynapticAcquisition(acq_data=make_acq(psc_trace(-1)))
+    with pytest.raises(ValueError, match="Run analysis first"):
+        acq.data()
+
+
+def test_data_acquisition_summary():
+    acq = analyzed(psc_trace(-1))
+    acq_data, event_data = acq.data()
+
+    assert acq_data["acq_length_s"] == pytest.approx(N / FS)
+    assert acq_data["acq_number"] == 1
+    assert acq_data["freq_hz"] == pytest.approx(len(ONSETS) / (N / FS))
+    assert acq_data["iei_ms"] == pytest.approx(300, abs=1)
+    assert acq_data["exp(log(iei_ms))"] == pytest.approx(300, abs=1)
+    assert acq_data["amplitude_pa"] == pytest.approx(EVENT_AMP, abs=3)
+    assert acq_data["amplitude_pa_log"] <= acq_data["amplitude_pa"]
+    for key in ("est_tau_ms", "rise_time_ms", "rise_rate_pa/ms"):
+        assert np.isfinite(acq_data[key]) and acq_data[key] > 0
+    np.testing.assert_array_equal(event_data["acq_number"], [1] * len(ONSETS))
+    assert np.all(np.diff(event_data["peak_ms"]) > 0)
+
+
+def test_data_output_type_samples_and_format_keys():
+    acq = analyzed(psc_trace(-1))
+    _, ms = acq.data()
+    _, samples = acq.data(output_type="samples")
+    np.testing.assert_allclose(samples["rise_time_ms"], ms["rise_time_ms"] * S_R_C)
+
+    acq_data, event_data = acq.data(format_keys=True)
+    assert {"Acq Length (s)", "Freq (Hz)", "IEI (ms)", "Acq Number"} <= set(acq_data)
+    assert {"Amplitude (pA)", "Peak (ms)", "Est Tau (ms)"} <= set(event_data)
+
+
+def test_single_event_gives_nan_iei_without_warnings():
+    acq = analyzed(psc_trace(-1, onsets=[5000]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        acq_data, _ = acq.data()
+
+    assert len(acq._events) == 1
+    assert np.isnan(acq_data["iei_ms"])
+    assert np.isnan(acq_data["exp(log(iei_ms))"])
+    assert acq_data["amplitude_pa"] > 0
+
+
+@EMPTY_SLICE
+@pytest.mark.parametrize("format_keys", [False, True])
+def test_no_events_gives_zero_frequency(format_keys):
+    acq = analyzed(np.zeros(N))
+    acq_data, event_data = acq.data(format_keys=format_keys)
+
+    assert len(acq._events) == 0
+    assert dict(event_data) == {}
+    freq = "Freq (Hz)" if format_keys else "freq_hz"
+    length = "Acq Length (s)" if format_keys else "acq_length_s"
+    assert acq_data[freq] == 0.0
+    assert acq_data[length] == pytest.approx(N / FS)
+    x, y = acq.events()
+    assert x.size == y.size == 0
+
+
+# ---------------------------------------------------------------------------
+# Epoch
+# ---------------------------------------------------------------------------
+
+
+def run_epoch(arrays: dict[int, np.ndarray], **config) -> PostSynapticEpoch:
+    epoch = PostSynapticEpoch(
+        config=PostSynapticConfig(
+            acquisition_config=PostSynapticAcquisitionConfig(**config)
+        )
+    )
+    epoch.load_acquisitions(3, {k: make_acq(v, k) for k, v in arrays.items()})
+    epoch.analyze()
+    epoch.features()
+    return epoch
+
+
+def test_epoch_tables():
+    epoch = run_epoch({1: psc_trace(-1, seed=0), 2: psc_trace(-1, seed=1)})
+
+    assert epoch.epoch_id == 3
+    events = epoch.df_dict["Event Parameters"]
+    acqs = epoch.df_dict["Acq Parameters"]
+    params = epoch.df_dict["Epoch Parameters"]
+    assert isinstance(params, pd.DataFrame) and len(params) == 1
+
+    assert len(events) == 2 * len(ONSETS)
+    assert sorted(events["Acq Number"].unique()) == [1, 2]
+    assert list(acqs["Acq Number"]) == [1, 2]
+    # IEIs are within acquisitions: the jump between acquisitions is excluded.
+    assert params["IEI (ms)"].iloc[0] == pytest.approx(300, abs=1)
+    assert params["Freq (Hz)"].iloc[0] == pytest.approx(len(ONSETS) / (N / FS))
+    assert params["Total time (s)"].iloc[0] == pytest.approx(2 * N / FS)
+    assert params["Amplitude (pA)"].iloc[0] == pytest.approx(
+        events["Amplitude (pA)"].mean()
+    )
+    assert "Acq Number" not in params
+
+
+@EMPTY_SLICE
+def test_epoch_with_an_empty_acquisition():
+    epoch = run_epoch({1: psc_trace(-1), 2: np.zeros(N)})
+    params = epoch.df_dict["Epoch Parameters"]
+
+    # The empty acquisition counts as 0 Hz instead of being skipped.
+    assert params["Freq (Hz)"].iloc[0] == pytest.approx(len(ONSETS) / (N / FS) / 2)
+    assert params["IEI (ms)"].iloc[0] == pytest.approx(300, abs=1)
+    x, y = epoch.events()
+    assert y.shape == (len(ONSETS), int(30 * S_R_C))
+    assert epoch.avg_event().shape == (int(30 * S_R_C),)
+
+
+@EMPTY_SLICE
+def test_epoch_without_any_events():
+    epoch = run_epoch({1: np.zeros(N), 2: np.zeros(N)})
+    params = epoch.df_dict["Epoch Parameters"]
+
+    assert epoch.df_dict["Event Parameters"].empty
+    assert len(params) == 1
+    assert np.isnan(params["IEI (ms)"].iloc[0])
+    assert params["Freq (Hz)"].iloc[0] == 0.0
+    assert params["Total time (s)"].iloc[0] == pytest.approx(2 * N / FS)
+    x, y = epoch.events()
+    assert x.size == y.size == 0
+    assert epoch.avg_event().size == 0
+
+
+def test_avg_event():
+    epoch = run_epoch({1: psc_trace(-1, seed=0), 2: psc_trace(-1, seed=1)})
+    _, y = epoch.events()
+
+    np.testing.assert_allclose(epoch.avg_event(), y.mean(axis=0))
+    scaled = epoch.avg_event(scale=True)
+    assert scaled.shape == (int(30 * S_R_C),)
+    assert scaled[:150].min() >= 0 and scaled[:150].max() <= 1
+    assert scaled.argmin() == epoch.avg_event().argmin()
+
+
+def test_analyze_without_config_uses_defaults():
+    acq = PostSynapticAcquisition(acq_data=make_acq(psc_trace(-1)))
+    acq.analyze(None)
+
+    assert acq._config == PostSynapticAcquisitionConfig()
+    assert_one_peak_per_onset(acq)
