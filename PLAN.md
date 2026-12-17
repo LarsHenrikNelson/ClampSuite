@@ -70,6 +70,7 @@
 | 2026-12-17 | PSC decay fitting is rebuilt in stages: **C11a** (per-event fit done properly + isolated-event flag + epoch fit of the average isolated event) → **C11b** (subtract each fitted tail before measuring the next event, for stacked events) → **C11c** (joint multi-event fit; optional, only if C11b proves insufficient on real data) | Owner-approved after the C8g design review. Each stage is usable alone and de-risks the next: C11b's subtraction is only as good as C11a's fits and quality signal. They come after C10 on the board and are not C10 dependencies — the owner decides whether any land before the v0.1.0 tag. Supersedes the "known limitation" row above once C11b lands |
 | 2026-12-17 | PSC event baseline: the original finder stays as `baseline_method="slope_walk"` (default) and a new `"climb"` finder (`find_baseline_climb`) is added beside it; `PostSynapticAcquisitionConfig.baseline_method` switches between them | Owner request: keep both and compare on real data before choosing. Review found `find_baseline` mixes frames (35% threshold from the raw peak, so the result depends on the holding current) and flips on a zero-referenced sign test; climb is peak-relative. A first "steepest chord" candidate was **rejected** on real mEPSCs (owner-reported, confirmed on `msn_mepsc`): filtered events have a rounded pre-event hump and a near-linear drop, so the steepest chord from the peak lands at the knee ~1/3 down the rise. Owner ground truth: the baseline is the top of the pre-event hump — when there is no clear max, keep climbing. Which one becomes the default (or whether `slope_walk` is fixed or retired) is an open owner decision |
 | 2026-12-17 | Spontaneous (loose-patch) spike detection: the minimum trough width is a ms config field (`min_width`, default **0.5 ms**) instead of a hard-coded 10 samples, and the peak-to-peak gate is offset-free (`prominence × threshold × MAD`) | Owner decisions during C8h. 0.5 ms equals the old behavior at 20 kHz; 10 kHz recordings now accept narrower troughs (was 1 ms), 50 kHz recordings are stricter (was 0.2 ms). The old gate (`prominence × height`) included the trace median, so −100 pA holding found no spikes and a positive offset disabled the gate; the new gate is identical at 0 pA |
+| 2026-12-17 | JSON is **read-only legacy**: ClampSuite keeps loading old JSON files (so hand-curated mini/spontaneous events can still be opened) but no longer writes them; C8i is rescoped from a save→load round-trip to a legacy import. A new native format comes in C12 (design open; HDF5 the leading candidate, raw data duplicated in the file) | Owner decision. JSON files are too large (text floats, ~20 bytes/sample: a 20 000-sample current-clamp sweep is ~400 KB). A pointer to the source recording is unreliable because data is often loaded from external drives whose paths change |
 | 2026-12-17 | `adaptation_index` = first ISI / second ISI, and it is not reported for spontaneous spikes | Owner fix after C8h: it divided the first two spike *times*, so it depended on when the recording started; the owner does not remember its source. Early adaptation over the first three spikes is a current-clamp (evoked train) measure, not meaningful for spontaneous firing. `divisor_sfa`, `ai_sfa`, `local_sfa` and CV stay in both analyses |
 
 
@@ -107,7 +108,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8f | Tests: analysis/chirp | C2–C4 | ✅ 2026-12-17 |
 | C8g | Tests: analysis/postsynaptic | C2–C4 | ✅ 2026-12-17 |
 | C8h | Tests: analysis/spontaneous_spikes | C2–C4 | ✅ 2026-12-17 |
-| C8i | Tests: json_loader round-trip; scanimage audit | C4 | ☐ |
+| C8i | Legacy JSON import (read-only) + tests; scanimage audit | C4 | ☐ |
 | C8j | Tests: output/write_to_atf | — | ☐ |
 | C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
 | C9a | GUI extraction → `clampsuitegui` | C6 | ☐ |
@@ -115,6 +116,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
 | C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
 | C11c | PSC joint multi-event fit | C11b | ⏸ optional |
+| C12 | Native persistence format (design first; HDF5 candidate) | C8i | ⏸ design open |
 
 ## 6. Chunk specifications
 
@@ -180,7 +182,13 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 - **C8f** `analysis/chirp` — regressions for impedance-key/FFT-length/truncation fixes.
 - **C8g** `analysis/postsynaptic` — incl. outward-current detection regression for mscpc fix.
 - **C8h** `analysis/spontaneous_spikes`.
-- **C8i** `loader/json_loader` save→load round-trip + `loader/scanimage_loader` audit (network).
+- **C8i** (rescoped 2026-12-17, see decision log) **Legacy JSON import, read-only** + `loader/scanimage_loader` audit (network). JSON is kept only so old saved work (especially hand-curated mini/spontaneous events) can still be opened; ClampSuite no longer writes JSON.
+  - `JSONLoader.load_files` returns `AcquisitionData` grouped into epochs like the other loaders (removes the `incompatible-method-override` ignore), plus the saved analysis state the new analysis classes can use (for PSC files: the curated event list — kept/removed events — so curation survives the import).
+  - Remove the JSON *writing* code from core (`NumpyEncoder` in `loader/json_loader.py` and `functions/load_functions.py`) once nothing in core uses it; the GUI's copy moves with C9a. Collapse the duplicated decoder/legacy loaders (`json_loader.py` vs `load_functions.py`) into one; replace the dead `NumpyDecoder.default` with an `object_hook` (or plain post-processing).
+  - Keep the legacy key fixes (`peak_x`×10, leading-`_` renames, `oepsc` defaults, `sample_rate_correction`→`s_r_c`) only where a real file needs them; each one pinned by a test on a real file.
+  - **What an old mini/mEPSC save looks like** (owner example, 2026-12-17: an FMR1 mEPSC experiment, one epoch of 30 acquisitions saved by v0.0.5): one folder per experiment with one JSON per acquisition (~4 MB each: `array` raw 103 000 samples + `final_array` filtered 100 000, both as text) **plus** `<exp>.yaml` (GUI widget settings and `Deleted acqs: {mini: [...]}`) and `<exp>.xlsx` (the final results: `Raw data` per-event table, `Final data`, `Extra data`, `Program data`). Curation in each JSON: `final_events` = sample positions of the kept events, `saved_events_dict` = per-event measurements (`_event_pos`, `_event_peak_x`, `_event_start_x`, amplitude, rise, `final_tau_x`…, waveforms not stored), `deleted_events` = only a **count** (the removed events' positions are not saved), `postsynaptic_events: "saved"`. Analysis settings are flat top-level keys (`tmp_*` template, `sensitivity`, `amp_threshold`, filter fields…).
+  - **Acquisition rejection lives in the YAML, not the JSON:** the example's AD0_343 has `accepted: true` in its JSON but is listed under `Deleted acqs` in the YAML, and the xlsx `Raw data` has 197 events = the 216 kept events across all 30 JSONs minus AD0_343's 19. The importer reads the folder's YAML when present, and the xlsx gives an exact check: importing the folder must reproduce its `Raw data` event positions and amplitudes.
+  - Fixtures: **offline** — `tests/data/json/2024_03_20_8/` (committed 2026-12-17; see its README): AD0_343 (rejected via the YAML, 19 events) and AD0_344 (accepted, 15 kept / 5 deleted), unmodified, plus the experiment's YAML and xlsx; tests compare AD0_344's imported events with its rows in the xlsx `Raw data` sheet and check that AD0_343 is rejected. **Network** — the owner is uploading the full folder to GIN under `CS_JSON/` (mEPSC set; name to be confirmed, then added to `URLS` in `tests/data_downloads.py`) for the whole-folder check (all 30 acquisitions → the xlsx's 197 events); `msn_current_clamp` JSON (AD0_1…33) is already there for the current-clamp import. GIN returns HTTP 403 to automated directory listing, so file names must be known.
 - **C8j** `output/write_to_atf.py` round-trip via `tmp_path`.
 
 ### C9 — Port GIN network tests to new classes (optional)
@@ -225,6 +233,15 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 - Only if C11b proves insufficient on real recordings. Group events whose spacing < ~5·τ into clusters; fit the sum of N PSC kernels (`psc_fit.psc_sexp` models rise + decay) seeded with the detected onsets. A cheaper variant: fix the kernel shape from C11a's epoch fit, and the per-event amplitudes become a linear non-negative least-squares problem.
 - `CurveFitBase` assumes a fixed parameter namedtuple per model, so a fit with a variable number of events needs either a separate multi-event fitter returning arrays or a per-cluster model — decide before starting.
 **Done when:** same gates; cluster fits recover generator parameters on synthetic clusters and beat C11b on them.
+
+### C12 — Native persistence format (design first)
+**Status:** design open — the owner has not chosen a format. Do not start implementation until the decisions below are recorded in the decision log.
+**Goal:** save and reopen an experiment (raw data + preprocessing + analysis configs + hand curation) in a compact binary file that replaces JSON.
+- **Leaning (owner, 2026-12-17):** a self-contained file that **duplicates the raw data** (GraphPad-style project file), because recordings are often loaded from external drives whose paths change, so a pointer to the source file is not reliable. The owner already does this for in vivo PL2 data; patch-clamp files are much smaller, so duplication costs little.
+- **Candidate:** plain HDF5 via `h5py` (already the `data` optional extra), with a `schema_version` attribute and compressed (gzip/lzf) datasets. NWB stays an option, possibly as a later *export* for sharing (DANDI) rather than the working format: heavy deps (pynwb/hdmf), required metadata, and curated event tables would need custom tables or an ndx extension.
+- **Store:** raw traces + acquisition metadata; preprocessing and analysis configs (dataclasses); human decisions (accepted/rejected acquisitions, kept/removed/added events, manual overrides). **Do not store** anything that can be recomputed from these (filtered traces, per-event waveforms, derived tables), unless reopening needs it to be fast — decide case by case.
+- **Open questions for the owner:** HDF5 vs NWB vs other (e.g. zarr); whether to also keep the source path + hash as provenance; one file per experiment vs per epoch; whether C12 gates the v0.1.0 tag.
+**Done when:** (to be written once the design is decided) at minimum a save→load round-trip test that reproduces analysis results and curation exactly, plus a legacy-JSON→new-format conversion test using C8i's fixtures.
 
 ## 7. Bug & findings ledger (2026-11-30 audit — cite IDs, don't re-audit)
 
@@ -289,6 +306,11 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-17 — PLAN amendment: JSON becomes read-only legacy; C8i rescoped; C12 persistence added (no chunk executed)
+
+- Owner decision (decision-log row): JSON is kept only to open old saved work; no JSON writing. C8i rescoped to a legacy JSON import that returns `AcquisitionData` and carries curated events; new chunk C12 for a native format (design open, HDF5 + duplicated raw data the leading option).
+- Found while scoping: `JSONLoader.load_files` returns raw dicts, so `ExpManager` cannot feed loaded JSON to the new analysis classes; the encoder/decoder exist twice (`loader/json_loader.py`, `functions/load_functions.py`); only `msn_current_clamp` JSON is in the local GIN cache (33 files, ~400 KB each); GIN gave HTTP 403 to an automated listing, so which other `CS_JSON` sets exist is unconfirmed.
 
 ### 2026-12-17 — Out-of-band: `adaptation_index` fix (C8h follow-up a) ✅
 
