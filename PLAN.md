@@ -20,7 +20,7 @@
 | Data container | `AcquisitionData` + `PulseSegment` (`clampsuite/loader/acquisition_data.py`) |
 | Toolchain | **uv only** (`uv run ...`); `pyproject.toml` is the single source of truth |
 | Python | `>=3.11` (dev env 3.14.1); numpy pinned `<2.4` |
-| Test data | Committed ABF fixtures in `tests/data/abf/` (offline); ScanImage corpora from GIN (marker `network`) |
+| Test data | Committed ABF fixtures in `tests/data/abf/` and legacy JSON in `tests/data/json/` (offline); ScanImage + JSON corpora from GIN (marker `network`). **GIN unreachable since 2026-12-17** (site-wide 403) — the data host may change; see the open item under C9 |
 | Branches | `dev_ref` = ACTIVE dev. `develop` (+95 vs main, 190 behind dev_ref) and `dev_alt` are STALE — removed in CHUNK-10 |
 
 **Recorded baseline (2026-11-30, pre-CHUNK-0):** `pytest -m "not network"` →
@@ -195,6 +195,12 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 - Port the old GIN-corpus tests (msn_current_clamp, msn_mepsc, msn_olfp, msn_oepsc, paired_pulse) to the new analysis classes under the existing `network` marker; run as the scheduled CI job from C7.
 **Done when:** `uv run pytest -m network` green for ported tests (network access required).
 
+**Open item — where the network test data lives (owner, 2026-12-18; no change yet).** Since 2026-12-17 all of gin.g-node.org (home page, repo pages, API, raw file links) returns `403 Forbidden — Request forbidden by administrative rules`, from the owner's university network, another Wi-Fi and phone cellular data alike, so it is on GIN's side; www.g-node.org and doi.gin.g-node.org still load, and GIN's SSH port 22 is reachable. The owner has contacted / will contact G-Node and is **holding off on any switch until they reply**. If GIN stays unreliable, the data may have to move; options discussed, none chosen:
+- make the base URLs in `tests/data_downloads.py` (`SCANIMAGE_DATA_URL`, `CSJSON_DATA_URL`) configurable (e.g. an environment variable defaulting to GIN), so a mirror or local copy can be used without code changes;
+- mirror the test sets on Zenodo (versioned, permanent DOI, one zip per dataset instead of one file per acquisition), keeping GIN as the working copy;
+- a GIN DOI archive via doi.gin.g-node.org, if the repo is published with a DOI.
+Until resolved: `network` tests only run for sets already in `~/.clampsuite`; C9 and C8i's whole-folder mEPSC check (the planned `CS_JSON/` upload) wait on it. Offline chunks are unaffected.
+
 ### C9a — GUI extraction → `clampsuitegui`
 **Goal:** core v0.1.0 ships GUI-free; all three frozen zones leave the repo (per 2026-12-01 decision).
 - Create the new repo/package `clampsuitegui` (fresh history; README notes it was extracted from ClampSuite): moves `clampsuite/gui/**` → `clampsuitegui/gui/**`, plus `clampsuite/acq/**`, `clampsuite/final_analysis/**`, `clampsuite/__main__.py`, `clampsuite/resources.py`, `icons/`, `resources.qrc` (re-generate `resources.py` there). Own entry point `clampsuitegui = clampsuitegui.__main__:main`; deps `clampsuite>=0.1.0,<0.2`, PySide6, pyqtgraph (+ core deps arrive transitively); version starts at `0.1.0` in lockstep with core. Its own minimal CI: ruff + an import smoke test with `QT_QPA_PLATFORM=offscreen`.
@@ -306,6 +312,10 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-18 — PLAN note: GIN unreachable; test-data host may change (no chunk executed)
+
+- gin.g-node.org returns a site-wide 403 from every network tried (university wired and Wi-Fi, phone cellular). Recorded as an open item under C9 and in the boot-up table; the owner waits for G-Node before switching hosts. No code changed.
 
 ### 2026-12-17 — PLAN amendment: JSON becomes read-only legacy; C8i rescoped; C12 persistence added (no chunk executed)
 
