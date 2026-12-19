@@ -259,7 +259,12 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
   - ABF: the file GUID (`FileGUID` — neo exposes only a 32-bit integer, e.g. `3241762289`, but the ABF2 GUID is 16 bytes: read the full value from the header directly), recording start `rec_datetime` (from `uFileStartDate` + `uFileStartTimeMS`, ms resolution), `sProtocolPath`, `nDigitizerType` (a digitizer *model* code, e.g. 6 — not a unique device ID; ABF stores no device serial), `uCreatorVersion`, and the sweep index within the file.
   - ScanImage `.mat`: `timeStamp` and the acquisition name (`AD0_61`) only — the header's `state.files.fullFileName` is empty and there is no device ID, so the file hash carries the identity.
   - Legacy JSON imports: hash of the JSON, plus its `time_stamp`/`name`/`version`.
-- **Open questions for the owner:** HDF5 vs NWB vs other (e.g. zarr); the raw-storage and provenance proposals above; one file per experiment vs per epoch; whether C12 gates the v0.1.0 tag.
+- **File granularity — owner leaning (2026-12-19): one file per experiment (= one cell), at minimum one per epoch.** Owner workflow: each cell's recordings in their own folder, and only the file names written in the lab notebook (reconciling notebook and data is deliberate). Many users instead save a whole day (several cells) in one folder. Consequences for the design:
+  - The experiment is what the user loads into one `ExpManager` session, **not** inferred from the folder — a day folder may hold several cells. One file holds several epochs; epoch ids and acquisition numbers must stay stable across save/reopen.
+  - Source granularity differs by format: ScanImage writes one `.mat` per acquisition; Clampex writes one `.abf` per protocol run holding many sweeps (the committed fixtures hold 27, 6 and 27 sweeps, episodic mode 5). So provenance is a per-source-file table (hash, name, …) and each acquisition points to its source file **plus sweep index**.
+  - Keep the original **file name** prominent and searchable (it is what the notebook references), separate from the full path.
+  - Adding acquisitions to an existing experiment later (another protocol run on the same cell) should append, not rewrite (HDF5 supports this).
+- **Open questions for the owner:** HDF5 vs NWB vs other (e.g. zarr); the raw-storage and provenance proposals above; confirm one file per experiment; whether C12 gates the v0.1.0 tag.
 **Done when:** (to be written once the design is decided) at minimum a save→load round-trip test that reproduces analysis results and curation exactly, plus a legacy-JSON→new-format conversion test using C8i's fixtures.
 
 ## 7. Bug & findings ledger (2026-11-30 audit — cite IDs, don't re-audit)
