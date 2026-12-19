@@ -310,6 +310,12 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
+### 2026-12-19 — Out-of-band: `functions/load_functions.py` removed (C8i follow-up b) ✅
+
+- Owner decision: delete the legacy dict loaders (`load_mat`, `find_stim_pulses`, `find_pulse_data`, `find_stim_pulse_data`, `load_scanimage_file`, `load_neo_acq`). Nothing in the package imported the module (GUI included); only tests did.
+- `tests/functions/load_func_test.py` deleted; its download, stim-channel and pulse-train tests ported to `ScanImageLoader` in `tests/loader/scanimage_loader_test.py`; the legacy-parity test and the legacy-loader smoke test dropped (the pulse values they compared are pinned directly by `test_current_clamp_segments`/`test_current_clamp_pulse_indices`).
+- Deltas: offline 523 passed (unchanged), network 21 → 19. Coverage 89.69 → **93.31 %**; floor 89 → 93. `ruff check`, `ruff format --check`, `ty check` ✅.
+
 ### 2026-12-19 — C8i ✅
 
 - Scope narrowed with the owner mid-session (decision-log row 2026-12-19): import raw data + metadata, rejections, and kept-event sample positions only.
@@ -320,7 +326,7 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 - GIN: the owner uploaded `CS_JSON/msn_epsc` = the first 10 acquisitions (AD0_44–53) of experiment `2024_03_07_2` + its YAML and xlsx (which cover AD0_31–60). The folder page is listable now (no 403). Added `URLS["msn_epsc"]`, `MSN_EPSC_EXTRA_FILES`, `download_extra_files`, fixture `msn_epsc_data_json`; the test compares only the rows of the 10 acquisitions present (32 events, all match). The xlsx's `Raw data` rows are not in time order — compare sorted. `Event time (ms)` = `_event_peak_x / s_r_c`.
 - New `tests/loader/json_loader_test.py` (+17 tests, 2 network); `load_func_test.py::test_load_json` removed with `load_json_file`.
 - Deltas: offline **508 → 523 passed**, network 20 → 21 (one JSON test removed, two added). Coverage 85.78 → **89.69 %** (`json_loader.py` 19 → 100 %); floor raised 85 → 89. `ruff check`, `ruff format --check`, `ty check` ✅.
-- Follow-ups (owner): (a) a `PostSynapticAcquisition` path that measures given event positions instead of detecting (would make imported curation usable in an analysis); (b) `functions/load_functions.py` still holds the legacy dict loaders `load_scanimage_file`/`load_mat`/`find_*` (duplicates of `ScanImageLoader`, used only by tests and the parity test) and `load_neo_acq` (zero callers) — remove or keep; (c) C12 can use the two `tests/data/json` / `msn_epsc` sets for its legacy-JSON→new-format test.
+- Follow-ups (owner): (a) a `PostSynapticAcquisition` path that measures given event positions instead of detecting (would make imported curation usable in an analysis); (b) _resolved same day — module removed (entry above):_ `functions/load_functions.py` still holds the legacy dict loaders `load_scanimage_file`/`load_mat`/`find_*` (duplicates of `ScanImageLoader`, used only by tests and the parity test) and `load_neo_acq` (zero callers) — remove or keep; (c) C12 can use the two `tests/data/json` / `msn_epsc` sets for its legacy-JSON→new-format test.
 
 ### 2026-12-17 — PLAN amendment: JSON becomes read-only legacy; C8i rescoped; C12 persistence added (no chunk executed)
 

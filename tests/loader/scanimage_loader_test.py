@@ -1,7 +1,13 @@
+from pathlib import Path
+
 import pytest
 
-from clampsuite.functions.load_functions import load_scanimage_file
 from clampsuite.loader import ScanImageLoader
+from tests.data_downloads import (
+    SCANIMAGE_DATA_URL,
+    URLS,
+    download_test_acquisitions,
+)
 
 FIXTURES = [
     "current_clamp_data_scanimage",
@@ -25,15 +31,6 @@ def test_current_clamp_segments(current_clamp_data_scanimage):
     assert (tail.start, tail.duration, tail.amp) == (1000.0, 1000.0, 0.0)
     assert all(i.seg_type == "step" for i in acq.pulse_segments)
     assert acq.acq_type == "step"
-
-
-def test_current_clamp_legacy_parity(current_clamp_data_scanimage):
-    path = current_clamp_data_scanimage[0]
-    acq = loader().load_scanimage_file(path)
-    legacy = load_scanimage_file(path)
-    assert acq.pulse_amp == legacy["pulse_amp"]
-    assert acq.pulse_start_index == legacy["_pulse_start"]
-    assert acq.pulse_end_index == legacy["_pulse_end"]
 
 
 def test_current_clamp_pulse_indices(current_clamp_data_scanimage):
@@ -116,3 +113,32 @@ def test_segments_are_contiguous(request, fixture):
             assert left.end == pytest.approx(right.start)
             assert left.duration >= 0
             assert right.duration >= 0
+
+
+@pytest.mark.network
+def test_download_caches_under_home():
+    acq_type = "msn_current_clamp"
+    prefix = URLS[acq_type][1]
+    first = URLS[acq_type][0][0]
+    files = download_test_acquisitions(
+        parent_url=SCANIMAGE_DATA_URL,
+        acq_type=acq_type,
+        acq_prefix=prefix,
+        acqs=[first, first],
+        filetype="mat",
+    )
+    expected = Path.home() / ".clampsuite" / acq_type / f"{prefix}{first}.mat"
+    assert files == [expected]
+
+
+def test_find_stim_channel(paired_pulse_data_scanimage):
+    mat = loader().load_mat(paired_pulse_data_scanimage[0])
+    data_string = mat["AD0_1"]["UserData"]["headerString"]
+    assert loader().find_stim_pulses(data_string)[0] == "ao2"
+
+
+def test_stim_pulse_train_info(paired_pulse_data_scanimage):
+    mat = loader().load_mat(paired_pulse_data_scanimage[0])
+    data_string = mat["AD0_1"]["UserData"]["headerString"]
+    num_pulses, isi, pulse_start = loader().find_stim_pulse_data(data_string, "ao2")
+    assert (num_pulses, isi, pulse_start) == (2, 100.0, 1000.0)
