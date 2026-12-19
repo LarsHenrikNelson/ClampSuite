@@ -4,6 +4,7 @@ Files are read back the way ``ChirpAcquisition._load_chirp`` reads them:
 ``np.loadtxt(..., delimiter="\\t", skiprows=3)``.
 """
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -67,10 +68,10 @@ def test_integer_input(tmp_path):
     ("n_samples", "n_rows"), [(1, 64), (63, 64), (64, 64), (65, 128), (100, 128)]
 )
 def test_pads_to_multiple_of_64_with_zeros(tmp_path, n_samples, n_rows):
-    data = np.full((n_samples, 2), 7.0)
+    data = np.full((n_samples, 1), 7.0)
     write_atf(data, FS, path=tmp_path / "pad.atf")
     _, table = read_atf(tmp_path / "pad.atf")
-    assert table.shape == (n_rows, 3)
+    assert table.shape == (n_rows, 2)
     np.testing.assert_array_equal(table[:n_samples, 1:], 7.0)
     np.testing.assert_array_equal(table[n_samples:, 1:], 0.0)
     # the time column continues through the padding at the sample rate
@@ -137,3 +138,19 @@ def test_overwrites_existing_file(tmp_path):
     assert header[1] == "0\t2"
     assert table.shape == (64, 2)
     np.testing.assert_array_equal(table[:, 1], 2.0)
+
+
+def test_transposed_input_warns(tmp_path):
+    data = np.zeros((2, 640))  # signals x samples: wrong orientation
+    with pytest.warns(UserWarning, match="may be transposed"):
+        write_atf(data, FS, path=tmp_path / "w.atf")
+    # written as given: one column per "signal" row
+    _, table = read_atf(tmp_path / "w.atf")
+    assert table.shape == (64, 641)
+
+
+@pytest.mark.parametrize("shape", [(64,), (64, 2), (64, 64)])
+def test_samples_by_signals_does_not_warn(tmp_path, shape):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        write_atf(np.zeros(shape), FS, path=tmp_path / "ok.atf")

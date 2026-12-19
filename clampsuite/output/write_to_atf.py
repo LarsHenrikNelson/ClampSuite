@@ -1,3 +1,4 @@
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +23,9 @@ def write_atf(
     Args:
         data: 1D (one signal) or 2D where cols are signals and rows are samples.
             Written after a time column, with zero padding at the end to a
-            multiple of 64 samples, at 10 significant digits.
+            multiple of 64 samples, at 10 significant digits. A 2D array with
+            more columns than rows is written as given but warns, since it is
+            most likely transposed.
         fs: Sample rate of the data
         filename: Filename to use for atf file. Defaults to None.
         path: Path to save .atf file. If path contains .atf, filename is ignored. Defaults to None.
@@ -31,6 +34,13 @@ def write_atf(
         data = data.reshape(-1, 1)
 
     n_samples, n_channels = data.shape
+    if n_channels > n_samples:
+        warnings.warn(
+            f"data has {n_channels} columns (signals) but only {n_samples} rows "
+            "(samples); it may be transposed (expected samples x signals).",
+            UserWarning,
+            stacklevel=2,
+        )
 
     # 2. Pad trailing edge to the nearest multiple of 64 (Digidata DMA buffer block)
     remainder = n_samples % 64
