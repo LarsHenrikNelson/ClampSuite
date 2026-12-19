@@ -15,9 +15,8 @@ def _atf_header(array: np.ndarray) -> str:
 def write_atf(
     data: np.ndarray,
     fs: float,
-    filename: str | None = None,
-    path: str | Path | None = None,
-):
+    path: str | Path,
+) -> Path:
     """Writes a numpy array to an .atf file.
 
     Args:
@@ -26,9 +25,14 @@ def write_atf(
             multiple of 64 samples, at 10 significant digits. A 2D array with
             more columns than rows is written as given but warns, since it is
             most likely transposed.
-        fs: Sample rate of the data
-        filename: Filename to use for atf file. Defaults to None.
-        path: Path to save .atf file. If path contains .atf, filename is ignored. Defaults to None.
+        fs: Sample rate of the data.
+        path: File to write. ``.atf`` is appended when the name does not already
+            end in it (``stim`` -> ``stim.atf``, ``stim.txt`` -> ``stim.txt.atf``).
+            Missing parent directories are created; an existing file is
+            overwritten.
+
+    Returns:
+        Path: The file written.
     """
     if data.ndim == 1:
         data = data.reshape(-1, 1)
@@ -55,17 +59,9 @@ def write_atf(
     time = np.arange(output_data.shape[0]) / fs
     output = np.hstack((time.reshape(-1, 1), output_data))
 
-    # 4. Handle file path resolution correctly
-    if filename is None:
-        filename = "output"
-
-    if path is not None:
-        target_path = Path(path)
-        if target_path.suffix.lower() != ".atf":
-            target_path = target_path / f"{filename}.atf"
-    else:
-        target_path = Path.cwd() / f"{filename}.atf"
-
+    target_path = Path(path)
+    if target_path.suffix.lower() != ".atf":
+        target_path = target_path.with_name(target_path.name + ".atf")
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     # 5. Write ATF file
@@ -75,3 +71,4 @@ def write_atf(
         # 10 significant digits: time stamps stay distinct for long recordings
         # (6 digits repeated them past 10 s at 20 kHz).
         np.savetxt(wr, output, delimiter="\t", fmt="%.9e")
+    return target_path

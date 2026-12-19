@@ -172,7 +172,7 @@ def test_one_dimensional_chirp_is_shared_by_acquisitions():
 def test_atf_chirp_round_trip(tmp_path):
     current = chirp_current()
     stim = np.column_stack([current, 3 * current])
-    write_atf(stim, FS, filename="chirp", path=tmp_path)
+    write_atf(stim, FS, tmp_path / "chirp.atf")
     for path in (tmp_path / "chirp.atf", str(tmp_path / "chirp.atf")):
         acq = ChirpAcquisition(
             acq_data=make_acq(rc_response(3 * current), acq_number=2)

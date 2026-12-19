@@ -99,35 +99,32 @@ def test_long_recording_time_stamps_stay_distinct(tmp_path, fs, seconds):
     np.testing.assert_allclose(table[:, 1], data, rtol=RTOL, atol=1e-12)
 
 
-def test_directory_path_uses_filename(tmp_path):
-    write_atf(np.zeros(64), FS, filename="chirp", path=tmp_path)
-    assert (tmp_path / "chirp.atf").is_file()
-
-
-def test_directory_path_default_filename(tmp_path):
-    write_atf(np.zeros(64), FS, path=str(tmp_path))
-    assert [p.name for p in tmp_path.iterdir()] == ["output.atf"]
-
-
 @pytest.mark.parametrize("name", ["stim.atf", "STIM.ATF"])
-def test_file_path_ignores_filename(tmp_path, name):
-    write_atf(np.zeros(64), FS, filename="ignored", path=tmp_path / name)
+def test_atf_path_is_used_as_given(tmp_path, name):
+    written = write_atf(np.zeros(64), FS, tmp_path / name)
+    assert written == tmp_path / name
     assert [p.name for p in tmp_path.iterdir()] == [name]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("stim", "stim.atf"), ("stim.txt", "stim.txt.atf"), ("v1.2", "v1.2.atf")],
+)
+def test_atf_suffix_is_appended(tmp_path, name, expected):
+    written = write_atf(np.zeros(64), FS, str(tmp_path / name))
+    assert written == tmp_path / expected
+    assert [p.name for p in tmp_path.iterdir()] == [expected]
 
 
 def test_missing_parent_directories_are_created(tmp_path):
     target = tmp_path / "a" / "b" / "stim.atf"
-    write_atf(np.zeros(64), FS, path=target)
+    write_atf(np.zeros(64), FS, target)
     assert target.is_file()
-    write_atf(np.zeros(64), FS, filename="x", path=tmp_path / "c" / "d")
-    assert (tmp_path / "c" / "d" / "x.atf").is_file()
 
 
-def test_no_path_writes_to_cwd(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    write_atf(np.zeros(64), FS)
-    write_atf(np.zeros(64), FS, filename="named")
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["named.atf", "output.atf"]
+def test_path_is_required():
+    with pytest.raises(TypeError):
+        write_atf(np.zeros(64), FS)  # ty: ignore[missing-argument]
 
 
 def test_overwrites_existing_file(tmp_path):
