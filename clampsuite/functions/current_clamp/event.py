@@ -1,6 +1,3 @@
-from multiprocessing import Value
-from dataclasses import dataclass, field
-
 import numpy as np
 
 from .spike_ahp import AHP_KEYS
@@ -58,8 +55,6 @@ class Spike:
             threshold_index = ThresholdFunctions["first_derivative"](
                 derivatives, 0, peak_index - self["start_index"], fs=self.fs
             )
-        except IndexError:
-            threshold_index = self["start_index"]
         threshold_index += self["start_index"]
         threshold_index = round(threshold_index, ndigits=None)
         self["threshold_index"] = threshold_index
@@ -109,21 +104,19 @@ class Spike:
             raise AttributeError(
                 "Spike threshold must be found before prespike velocity be caculated."
             )
+        threshold_index = self["threshold_index"]
+        if threshold_index < self["start_index"] + 2:
+            # Pre-threshold window of fewer than two samples (analysis
+            # windows that start on the spike rise): ``np.gradient`` needs
+            # two samples, and the empty-window mean is NaN anyway.
+            self["prespike_velocity_mV/ms"] = np.nan
         else:
-            try:
-                self["prespike_velocity_mV/ms"] = np.mean(
-                    np.gradient(
-                        self._array[self["start_index"] : self["threshold_index"]],
-                        1 / (self.fs / 1000),
-                    )
+            self["prespike_velocity_mV/ms"] = np.mean(
+                np.gradient(
+                    self._array[self["start_index"] : threshold_index],
+                    1 / (self.fs / 1000),
                 )
-            except ValueError:
-                self["prespike_velocity_mV/ms"] = np.mean(
-                    np.diff(
-                        self._array[self["start_index"] : self["threshold_index"]],
-                    )
-                    / (1 / (self.fs / 1000))
-                )
+            )
 
     def set_end_index(self, end_index: int):
         self["end_index"] = end_index

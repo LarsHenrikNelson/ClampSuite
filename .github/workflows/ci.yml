@@ -1,0 +1,96 @@
+# CI for the branch actually being worked on (dev_ref) and for main.
+#
+# Replaces the old develop.yml + main.yml (BUG-09): no `ruff --exit-zero`
+# (lint can fail), no stale `ref: develop` pin, uv-only toolchain instead of
+# pip, ty type check added, Python matrix 3.11-3.14 with a Windows
+# leg, and coverage reported on the offline suite.
+#
+# GIN network tests are NOT part of the PR gate — see network.yml
+# (scheduled, with the GIN download cache).
+#
+# setup-uv is SHA-pinned per Astral's README: only immutable `v10.x.y` release
+# tags are published (no bare `v10` tag), so `@v10` does not resolve and every
+# job fails before it starts. To bump: replace the SHA and the trailing
+# `# vX.Y.Z` comment together.
+
+name: CI
+
+on:
+  push:
+    branches: [dev_ref, main]
+  pull_request:
+    branches: [dev_ref, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      # Directory-walk form, per the C5 session log: ruff checks files passed
+      # explicitly on the CLI even when excluded, so a file-targeted check
+      # would trip over frozen-zone files. The gate must be `ruff check .`.
+      - name: Ruff check
+        run: uv run ruff check .
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: ty check
+        run: uv run ty check
+
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        # Python 3.15 is intentionally absent for now: every compiled dep in
+        # uv.lock (numpy 2.3.5, scipy 1.16.3, pandas 2.3.3, PyYAML 6.0.3,
+        # KDEpy 1.1.12) ships wheels only up to cp314, and KDEpy 1.1.12 — the
+        # newest release — has no cp315 wheel at all, so a 3.15 leg would fall
+        # back to source builds. Revisit when KDEpy ships cp315 wheels (and
+        # revisit the numpy<2.4 pin in the same change). requires-python stays
+        # >=3.11, so 3.15 users are not excluded — CI just does not test it yet.
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          # One Windows leg: catches path/OS-specific breakage without
+          # doubling the whole matrix.
+          - os: windows-latest
+            python-version: "3.14"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: Offline tests with coverage
+        run: uv run pytest -m "not network" --cov=clampsuite --cov-report=term-missing

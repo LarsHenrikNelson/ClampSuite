@@ -1,13 +1,11 @@
 from collections import defaultdict
-from dataclasses import dataclass, field
-from typing import Literal, Union
+from dataclasses import dataclass, field, replace
+from typing import Literal
 
 import numpy as np
-import pandas as pd
 
-from ...functions.current_clamp import ThresholdType
-from ...functions.curve_fit import Log, Sigmoid, fit_iv
 from ...functions.mspsc import (
+    BaselineMethods,
     EventMethods,
     PostsynapticEvent,
     create_events,
@@ -17,7 +15,6 @@ from ...functions.mspsc import (
 )
 from ...functions.template_psc import TemplateParams
 from ...functions.utilities import map_keys
-from ...loader.acquisition_data import AcquisitionData
 from ...preprocess.filter import FIRFilter
 from ..base import BaseAcquisitionAnalysis, BaseAcquisitionConfig
 from ..registry import register_acq_config, register_acquisition
@@ -26,6 +23,18 @@ from ..registry import register_acq_config, register_acquisition
 @register_acq_config
 @dataclass(frozen=True)
 class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
+    """Per-acquisition PSC detection parameters.
+
+    ``invert`` selects the event direction: ``False`` for inward (negative-going)
+    currents, ``True`` for outward (positive-going) ones. The analysis derives the
+    template's sign from it, so only ``|template_params.amplitude|`` matters.
+
+    ``baseline_method`` picks the event-baseline finder: ``"slope_walk"`` (the
+    original algorithm, default) or ``"climb"`` (walks back up the rise to the
+    pre-event top and returns the knee where the drop begins; independent of the
+    holding current). Both are kept so they can be compared on real data.
+    """
+
     @staticmethod
     def analysis_key() -> str:
         return "psc"
@@ -42,6 +51,7 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     invert: bool = False
     method: EventMethods = "weiner"
     curve_fit_decay: Literal[0, 1, 2] = 0
+    baseline_method: BaselineMethods = "slope_walk"
 
 
 @register_acquisition
@@ -70,14 +80,15 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         self._config = config
 
         acquisition = self.acq_data.acquisition
+        template_params = self._signed_template(config)
 
         if config.method == "template_match":
-            output = template_match(acquisition, config.template_params)
+            output = template_match(acquisition, template_params)
         else:
             output = deconvolve_array(
                 acquisition,
                 self.acq_data.fs,
-                config.template_params,
+                template_params,
                 config.method,
                 self._decon_filter,
             )
@@ -96,6 +107,7 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
                     start_index=peak,
                     event_length=config.event_length,
                     invert=config.invert,
+                    baseline_method=config.baseline_method,
                 )
                 event.find_peak()
                 event_peak: int | float = event["peak_index"]
@@ -118,15 +130,12 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
             config.min_decay_time,
             config.decay_rise,
         )
+        # Spacing is measured from the last *accepted* event, so a rejected
+        # candidate cannot suppress its neighbor.
         cleaned_events: list[PostsynapticEvent] = []
-        for index, event in enumerate(postsynaptic_events):
-            if index > 0:
-                check = create_events.check_event(
-                    event, postsynaptic_events[index - 1], criteria
-                )
-            else:
-                check = create_events.check_event(event, None, criteria)
-            if check:
+        for event in postsynaptic_events:
+            previous = cleaned_events[-1] if cleaned_events else None
+            if create_events.check_event(event, previous, criteria):
                 cleaned_events.append(event)
         postsynaptic_events: list[PostsynapticEvent] = cleaned_events
 
@@ -140,6 +149,18 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
             else:
                 event.curve_fit_decay(config.curve_fit_decay, None)
         self._events = postsynaptic_events
+
+    @staticmethod
+    def _signed_template(config: PostSynapticAcquisitionConfig) -> TemplateParams:
+        """Template whose sign matches the event direction set by ``invert``.
+
+        A template of the wrong sign makes deconvolution/correlation peaks
+        negative, leaving detection to side-lobes (deconvolution) or nothing at
+        all (template matching).
+        """
+        amplitude = abs(config.template_params.amplitude)
+        sign = 1 if config.invert else -1
+        return replace(config.template_params, amplitude=sign * amplitude)
 
     def events(self) -> tuple[np.ndarray, np.ndarray]:
         y = []
@@ -164,12 +185,14 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         if self._config is None:
             raise ValueError("No config detected. Run analysis first.")
         acq_data = {}
+        # Seconds, so the event frequency is a plain count / length.
         acq_time = len(self.acq_data.acquisition) / self.acq_data.fs
-        acq_data["acq_length_ms"] = acq_time
+        acq_data["acq_length_s"] = acq_time
         acq_data["acq_number"] = self.acq_data.acq_number
         event_data = defaultdict(list)
 
         if len(self._events) < 1:
+            acq_data["freq_hz"] = 0.0
             if format_keys:
                 key_mapper = map_keys(acq_data.keys())
                 acq_data = {key_mapper[k]: v for k, v in acq_data.items()}
@@ -188,12 +211,10 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         acq_data["freq_hz"] = len(self._events) / (acq_time)
 
         iei = np.diff(event_data["peak_ms"])
-        acq_data["iei_ms"] = np.mean(iei)
-        acq_data["exp(log(iei_ms))"] = np.exp(np.mean(np.log(iei)))
+        acq_data["iei_ms"], acq_data["exp(log(iei_ms))"] = _mean_and_log_mean(iei)
         for i in ["est_tau_ms", "rise_time_ms", "amplitude_pa", "rise_rate_pa/ms"]:
             temp = event_data[i][(event_data[i] > 0) & ~np.isnan(event_data[i])]
-            acq_data[i] = np.mean(temp)
-            acq_data[f"{i}_log"] = np.exp(np.mean(np.log(temp)))
+            acq_data[i], acq_data[f"{i}_log"] = _mean_and_log_mean(temp)
 
         if format_keys:
             key_mapper = map_keys(acq_data.keys())
@@ -201,3 +222,10 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
             key_mapper = map_keys(event_data.keys())
             event_data = {key_mapper[k]: v for k, v in event_data.items()}
         return acq_data, event_data
+
+
+def _mean_and_log_mean(values: np.ndarray) -> tuple[float, float]:
+    """Arithmetic and geometric mean; NaN (without warnings) when empty."""
+    if values.size == 0:
+        return np.nan, np.nan
+    return float(np.mean(values)), float(np.exp(np.mean(np.log(values))))

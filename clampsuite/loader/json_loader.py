@@ -1,7 +1,8 @@
 import json
+from collections.abc import Callable, Sequence
 from math import nan
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 
@@ -66,7 +67,7 @@ def load_json_file_legacy(path: PurePath | str) -> dict:
     things that I have changed over the course of the program so
     that all of our saved files can be loaded.
     """
-    with open(path, "r") as rf:
+    with open(path) as rf:
         data = json.load(rf, cls=NumpyDecoder)
     if data["analysis"] == "oepsc":
         if not data.get("find_ct"):
@@ -105,7 +106,7 @@ class JSONLoader(BaseLoader):
         things that I have changed over the course of the program so
         that all of our saved files can be loaded.
         """
-        with open(path, "r") as rf:
+        with open(path) as rf:
             data = json.load(rf, cls=NumpyDecoder)
         if data["analysis"] == "oepsc":
             if not data.get("find_ct"):
@@ -120,9 +121,13 @@ class JSONLoader(BaseLoader):
                     data[key] = np.array(data[key])
         return data
 
-    def load_files(self, file_paths: list[Path] | list[str]):
+    # JSON files round-trip raw parameter dicts, not AcquisitionData
+    # objects; revisited with the C8i json_loader round-trip tests.
+    def load_files(  # ty: ignore[incompatible-method-override]
+        self, file_paths: Sequence[Path | str]
+    ) -> dict[int, dict]:
         nacqs = len(file_paths)
-        acquisitions = {}
+        acquisitions: dict[int, dict] = {}
         for count, i in enumerate(file_paths):
             data = self.load_json_file(i)
             acquisitions[int(data["acq_number"])] = data

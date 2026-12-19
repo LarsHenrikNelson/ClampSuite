@@ -1,10 +1,7 @@
 from abc import ABC, abstractmethod
-from ast import Call
 from collections import defaultdict
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable
-
-import numpy as np
 
 from .acquisition_data import AcquisitionData
 
@@ -15,12 +12,12 @@ class BaseLoader(ABC):
 
     @abstractmethod
     def load_files(
-        self, file_paths: list[Path] | list[str]
+        self, file_paths: Sequence[Path | str]
     ) -> defaultdict[int, dict[int, AcquisitionData]]:
         pass
 
     def group_epochs(
-        self, acquisitions
+        self, acquisitions: dict[int, AcquisitionData]
     ) -> defaultdict[int, dict[int, AcquisitionData]]:
         epoch_dict: defaultdict[int, dict[int, AcquisitionData]] = defaultdict(dict)
         for key, value in acquisitions.items():

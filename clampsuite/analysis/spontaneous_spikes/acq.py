@@ -1,14 +1,9 @@
-from collections import defaultdict
 from dataclasses import asdict, dataclass
 from typing import Literal
 
 import numpy as np
-from scipy import signal
-
-from clampsuite.types import CurrentClamp
 
 from ...functions.current_clamp import (
-    adaptation_index,
     coefficient_of_variation,
     divisor_sfa,
     local_sfa,
@@ -20,28 +15,23 @@ from ...functions.spontaneous_spikes import (
     waveform_features,
 )
 from ...functions.utilities import map_keys
-from ...loader import AcquisitionData
-from ..base import BaseAcquisitionAnalysis, BaseAcquisitionConfig
+from ..base import BaseAcquisitionAnalysis, BaseAcquisitionConfig, PlotOutput
 from ..registry import register_acq_config, register_acquisition
 
 
 @register_acq_config
 @dataclass(frozen=True)
 class SpontaneousSpikeAcquisitionConfig(BaseAcquisitionConfig):
-    """Configuration class for current clamp acquisition analysis.
+    """Configuration for spontaneous (loose-patch) spike detection.
 
     Attributes:
-        min_spike_voltage: Minimum voltage a spike needs to reach
-            to be considered a spike.
-        threshold_method: Method used to find the spike threshold.
-        min_spikes: The minimum number of spikes an acquisition must have to be
-            considered a "spiking acquisition".
-        velocity_threshold: The velocity in mV/ms a spike needs to achieve to be
-            considered a spike.
-        fit_sag_decay: An integer indicating what type of exponential decay to fit to
-            the voltage sag decay. Use 0 if you do not want to fit a decay.
-        fraction_window: A tuple containing the start and end of the pulse injection
-            that you want to get the delta V from.
+        threshold: Detection threshold in median absolute deviations (MAD) below
+            the median of the trace.
+        prominence: Multiple of the detection threshold (``threshold * MAD``) that
+            a spike's peak-to-peak amplitude must exceed.
+        start: Start of the spike waveform window, in ms before the trough.
+        end: End of the spike waveform window, in ms after the trough.
+        min_width: Minimum trough width in ms, measured at half its prominence.
     """
 
     @staticmethod
@@ -57,6 +47,7 @@ class SpontaneousSpikeAcquisitionConfig(BaseAcquisitionConfig):
     prominence: float = 2.0
     start: float = 2.0
     end: float = 3.0
+    min_width: float = 0.5
 
 
 @register_acquisition
@@ -80,67 +71,100 @@ class SpontaneousSpikeAcquisition(BaseAcquisitionAnalysis):
         return "spontaneous_spikes"
 
     def __post_init__(self):
+        self._config: SpontaneousSpikeAcquisitionConfig | None = None
         self._analysis_variables = {
             "spike_index": np.ndarray(0),
             "waveforms": np.ndarray(0),
         }
 
     def analyze(self, config: SpontaneousSpikeAcquisitionConfig | None) -> None:
-        """_summary_
+        """Finds the spikes and measures their waveforms.
 
         Args:
-            config: Analysis configuration. Default parameters for the config if passed
-                as ``None`` are threshold=7.0, prominence=2.0, start=2.0, end=3.0.
+            config: Analysis configuration. ``None`` uses the
+                ``SpontaneousSpikeAcquisitionConfig`` defaults.
         """
         if config is None:
             config = SpontaneousSpikeAcquisitionConfig()
+        self._config = config
         acquisition = self.acq_data.acquisition
         spikes, waveforms = find_spikes(acquisition, self.acq_data.fs, **asdict(config))
-        self._analysis_variables["spike_index"] = spikes
-        self._analysis_variables["waveforms"] = waveforms
+        self._analysis_variables = {"spike_index": spikes, "waveforms": waveforms}
         if len(spikes) > 0:
             features = waveform_features(waveforms)
             self._analysis_variables.update(asdict(features))
 
+    def waveforms(self) -> PlotOutput:
+        """Spike waveforms for plotting.
+
+        Returns:
+            PlotOutput: Time axis in ms from the window start, and the waveforms
+            (one row per spike; empty when no spike was found).
+        """
+        waveforms = self._analysis_variables["waveforms"]
+        length = waveforms.shape[1] if waveforms.ndim == 2 else 0
+        return np.arange(length) / self.acq_data.s_r_c, waveforms
+
     def data(
         self, output_type: Literal["ms", "samples"] = "ms", format_keys: bool = False
-    ):
-        rec_length = self.acq_data.acquisition.size / self.acq_data.fs
-        if output_type == "ms":
-            ms = self.acq_data.fs / 1000
-            spike_times = self._analysis_variables["spike_index"] / ms
-        else:
-            spike_times = self._analysis_variables["spike_index"]
-            ms = 1
+    ) -> tuple[dict, dict]:
+        """Acquisition summary and per-spike measurements.
+
+        Args:
+            output_type: Unit of times and intervals, ``"ms"`` or ``"samples"``.
+                Keys ending in ``_index`` are renamed to the unit
+                (``spike_index`` -> ``spike_ms``).
+            format_keys: Whether to format the keys for display (``map_keys``).
+
+        Returns:
+            tuple[dict, dict]: Acquisition summary, and per-spike arrays (spike
+            time, waveform features, ``acq_number``). The waveforms are not
+            included; use ``waveforms()``.
+
+        Raises:
+            ValueError: If the acquisition has not been analyzed.
+        """
+        if self._config is None:
+            raise ValueError("No config detected. Run analysis first.")
+        rec_length_s = self.acq_data.acquisition.size / self.acq_data.fs
+        scale = self.acq_data.s_r_c if output_type == "ms" else 1.0
+        spike_index = self._analysis_variables["spike_index"]
+        spike_times = spike_index / scale
         iei = np.diff(spike_times)
         acq_data = {
-            "frequency_hz": self._analysis_variables["spike_index"].size / rec_length,
-            "n_spikes": self._analysis_variables["spike_index"].size,
-            "iei": iei.mean() if len(iei) > 0 else np.nan,
-            "exp(log(iei)": np.exp(np.mean(np.log(iei))) if len(iei) > 0 else np.nan,
+            "acq_number": self.acq_data.acq_number,
+            "frequency_hz": spike_index.size / rec_length_s,
+            "n_spikes": spike_index.size,
+            f"iei_{output_type}": iei.mean() if len(iei) > 0 else np.nan,
+            f"exp(log(iei_{output_type}))": (
+                np.exp(np.mean(np.log(iei))) if len(iei) > 0 else np.nan
+            ),
             "cv": coefficient_of_variation(spike_times),
-            "adaptation_index": adaptation_index(spike_times),
             "divisor_sfa": divisor_sfa(spike_times),
             "local_sfa": local_sfa(spike_times),
         }
         acq_data.update(
             asdict(
-                presence(spike_times, 0, rec_length * 1000),
+                presence(spike_times, 0, self.acq_data.acquisition.size / scale),
             )
         )
         for i in ANALYSIS_VARIABLES:
             if i in self._analysis_variables:
                 if "index" in i:
                     key = i.replace("index", output_type)
-                    acq_data[key] = self._analysis_variables[i].mean() / ms
+                    acq_data[key] = self._analysis_variables[i].mean() / scale
                 else:
                     acq_data[i] = self._analysis_variables[i].mean()
-        spk_data = self._analysis_variables.copy()
 
-        if output_type == "ms":
-            for key, value in spk_data.items():
-                if "index" in key:
-                    spk_data[key] = value / self.acq_data.s_r_c
+        spk_data = {}
+        for key, value in self._analysis_variables.items():
+            if key == "waveforms":
+                continue
+            if "index" in key:
+                spk_data[key.replace("index", output_type)] = value / scale
+            else:
+                spk_data[key] = value
+        spk_data["acq_number"] = np.full(spike_index.size, self.acq_data.acq_number)
 
         if format_keys:
             key_mapper = map_keys(acq_data.keys())

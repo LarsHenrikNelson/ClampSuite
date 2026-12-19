@@ -1,6 +1,6 @@
 import pytest
 
-from clampsuite.functions.load_functions import (
+from tests.data_downloads import (
     CSJSON_DATA_URL,
     SCANIMAGE_DATA_URL,
     URLS,
@@ -131,3 +131,29 @@ def iir_zero_input_data():
         0.55432584,
         0.112348591,
     ]
+
+
+NETWORK_FIXTURE_NAMES = {
+    "current_clamp_data_scanimage",
+    "current_clamp_data_json",
+    "msn_mepsc_data_scanimage",
+    "olfp_data_scanimage",
+    "oepsc_data_scanimage",
+    "paired_pulse_data_scanimage",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    """Add the network marker to every test that needs a GIN download.
+
+    Fixture names can arrive either as real fixtures (``item.fixturenames``)
+    or as parametrize values passed to ``request.getfixturevalue``, so both
+    are checked.
+    """
+    for item in items:
+        names = set(item.fixturenames)
+        callspec = getattr(item, "callspec", None)
+        if callspec is not None:
+            names.update(str(value) for value in callspec.params.values())
+        if NETWORK_FIXTURE_NAMES.intersection(names):
+            item.add_marker(pytest.mark.network)

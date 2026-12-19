@@ -1,13 +1,8 @@
 import math
 import re
 from collections.abc import Iterable
-from typing import Literal
 
 import numpy as np
-from numpy.random import default_rng
-from scipy import fft
-
-from clampsuite.functions.template_psc import create_template
 
 
 def round_sig(x, sig=2):
@@ -32,6 +27,7 @@ def map_keys(keys: Iterable) -> dict:
         "pa": "(pA)",
         "hz": "(Hz)",
         "ms": "(ms)",
+        "s": "(s)",
         "pa/ms": "(pA/ms)",
         "mv/ms": "(mV/ms)",
         "index": "(ms)",

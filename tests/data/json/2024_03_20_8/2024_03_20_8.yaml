@@ -1,0 +1,45 @@
+Acq_number: 372
+Deleted acqs:
+  mini:
+  - 343
+Final Analysis: true
+check_boxes:
+  curve_fit_decay: false
+  decay_rise: true
+  invert_checkbox: false
+  rc_checkbox: true
+combo_boxes:
+  curve_fit_type: exp
+  filter_selection: remez_2
+  mini_finding_method_edit: wiener
+  window_edit: hann
+double_spinboxes:
+  beta_sigma: '0.00'
+line_edits:
+  amp_thresh_edit: '6'
+  amplitude_edit: '-20'
+  b_end_edit: '80'
+  b_start_edit: '0'
+  high_pass_edit: ''
+  high_width_edit: ''
+  low_pass_edit: '600'
+  low_width_edit: '300'
+  max_rise_time: '4'
+  min_decay: '0.5'
+  min_rise_time: '0.5'
+  mini_length: '30'
+  mini_spacing_edit: '2'
+  order_edit: '201'
+  polyorder_edit: ''
+  qt_spinbox_lineedit: '4'
+  rc_check_end_edit: '10300'
+  rc_check_start_edit: '10000'
+  risepower_edit: '0.5'
+  sample_rate_edit: '10000'
+  sensitivity_edit: '4'
+  spacer_edit: '1.5'
+  tau_1_edit: '0.3'
+  tau_2_edit: '5'
+  temp_length_edit: '30'
+sliders:
+  event plot slider: 46

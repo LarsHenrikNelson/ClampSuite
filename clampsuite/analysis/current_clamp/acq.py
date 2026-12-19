@@ -3,13 +3,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from fontTools.misc.bezierTools import curveCurveIntersections
 from scipy import signal
 
-from clampsuite.types import CurrentClamp
-
 from ...functions.current_clamp import (
-    SPIKE_PARAMS,
     Spike,
     ThresholdType,
     adaptation_index,
@@ -19,17 +15,23 @@ from ...functions.current_clamp import (
     dynamic_baseline_start,
     local_sfa,
     membrane_time_constant_deltav,
+    membrane_time_constant_fit,
     membrane_time_constant_min,
     voltage_sag,
 )
 from ...functions.curve_fit import DExpDecay, SExpDecay
 from ...functions.general import baseline_stability, delta
 from ...functions.utilities import map_keys
-from ...loader import AcquisitionData
 from ..base import BaseAcquisitionAnalysis, BaseAcquisitionConfig
 from ..registry import register_acq_config, register_acquisition
 
 PlotOutput = tuple[np.ndarray, np.ndarray]
+
+# Minimum number of pre-peak samples a spike window keeps. For very short
+# (fused-burst) inter-spike intervals the window start is pulled back into
+# the previous spike's AHP to preserve this much charging context (BUG-37;
+# 5 ms is the owner-validated value from the trial on bursting step sweeps).
+MIN_SPIKE_WINDOW_MS = 5.0
 
 
 @register_acq_config
@@ -41,15 +43,19 @@ class CurrentClampAcquisitionConfig(BaseAcquisitionConfig):
         min_spike_voltage: Minimum voltage a spike needs to reach
             to be considered a spike.
         threshold_method: Method used to find the spike threshold.
-            min_spikes: The minimum number of spikes an acquisition must have to be
-        considered a "spiking acquisition".
-            velocity_threshold: The velocity in mV/ms a spike needs to achieve to be
-        considered a spike.
-            fit_sag_decay: An integer indicating what type of exponential decay to fit to
-             the voltage sag decay. Use 0 if you do not want to fit a decay.
-        fraction_window: A tuple containing the start and end *fraction** of the '
-            pulse injection that you want to get the delta V from. `start=0.5` and
-            `end=1.0` with a pulse of 1 ms will go from 0.5 ms to 1 ms.
+        min_spikes: Minimum number of spikes an acquisition must have to be
+            considered a "spiking acquisition". Not used by the current
+            analysis pipeline; kept for GUI compatibility.
+        velocity_threshold: The velocity in mV/ms a spike needs to achieve to be
+            considered a spike.
+        fit_sag_decay: An integer indicating what type of exponential decay to fit to
+            the voltage sag decay. Use 0 if you do not want to fit a decay.
+        fit_mem_tau: An integer indicating what type of exponential to fit to the
+            membrane charging transient. Use 0 if you do not want to fit the
+            transient.
+        fraction_window: A tuple containing the start and end *fraction* of the
+            pulse injection that you want to get the delta V from. ``start=0.5`` and
+            ``end=1.0`` with a pulse of 1 ms will go from 0.5 ms to 1 ms.
     """
 
     @staticmethod
@@ -66,6 +72,7 @@ class CurrentClampAcquisitionConfig(BaseAcquisitionConfig):
     min_spikes: int = 1
     velocity_threshold: float = 0.0
     fit_sag_decay: Literal[0, 1, 2] = 0
+    fit_mem_tau: Literal[0, 1, 2] = 0
     fraction_window: tuple[float, float] = (0.5, 1.0)
 
 
@@ -111,6 +118,7 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
         self._analysis_variables["adaptation"] = np.nan
         self._analysis_variables["coefficient_of_variation"] = np.nan
         self._analysis_variables["sag_fit"] = None
+        self._analysis_variables["mem_tau_fit"] = None
 
         # for i in SPIKE_PARAMS:
         #     self._analysis_variables[i] = np.array([])
@@ -123,7 +131,8 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             config: Analysis configuration. Default parameters for the config if passed
                 as ``None`` are min_spike_voltage=0,
                 threshold_method="third_derivative", min_spikes=1,
-                velocity_threshold=0.0, fit_sag_decay=0, fraction_window=(0.5,1.0).
+                velocity_threshold=0.0, fit_sag_decay=0, fit_mem_tau=0,
+                fraction_window=(0.5,1.0).
         """
         if config is None:
             config = CurrentClampAcquisitionConfig()
@@ -157,6 +166,10 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             self._analysis_variables.update(
                 voltage_sag(acquisition, self._pulse_start, self._pulse_end)
             )
+            # `sag_mv` (the sag size) is what the `sag()` plot line and the
+            # output tables expect; `voltage_sag` only provides the peak
+            # deflection it is derived from.
+            self["sag_mv"] = self._sag()
             if config.fit_sag_decay > 0:
                 index = self._analysis_variables["sag_index"]
                 x_temp = np.arange(0, self._pulse_end - index) / self.acq_data.s_r_c
@@ -166,7 +179,11 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
                 else:
                     temp_output = DExpDecay()
                 temp_output.fit(x_temp, acquisition[index : self._pulse_end])
-                self._analysis_variables["sag_fit"] = temp_output
+                # A failed fit keeps NaN parameters; storing it would make
+                # `sag_decay()` raise on `predict()` (curve_fit's failed-fit
+                # contract), so only successful fits are kept.
+                if temp_output._fit_success:
+                    self._analysis_variables["sag_fit"] = temp_output
 
         if self._analysis_variables["delta_v_mv"] < 0 and self.acq_data.pulse_amp < 0:
             self._analysis_variables["mem_tau_deltav_index"] = (
@@ -180,6 +197,20 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
                 acquisition,
                 self._pulse_start,
             )
+            if config.fit_mem_tau > 0:
+                fit = membrane_time_constant_fit(
+                    acquisition,
+                    self._pulse_start,
+                    int(self._analysis_variables["sag_index"]),
+                    self.acq_data.s_r_c,
+                    self._analysis_variables["mem_tau_min_index"],
+                    double=config.fit_mem_tau == 2,
+                )
+                # A failed fit keeps NaN parameters; storing it would make
+                # the plot helper raise on predict() and put all-NaN
+                # mem_tau_fit_* columns in data() (the sag-fit contract).
+                if fit._fit_success:
+                    self._analysis_variables["mem_tau_fit"] = fit
 
         self._analysis_variables["baseline_stability"] = baseline_stability(
             acquisition, self._pulse_start, self._pulse_end
@@ -216,32 +247,81 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
                 end_index = spike_index[index + 1]
             elif index == end:
                 start_index = dynamic_baseline_start(
-                    self.acq_data.acquisition, spike_index[index - 1], i
+                    self.acq_data.acquisition,
+                    spike_index[index - 1],
+                    i,
+                    min_window_samples=int(
+                        MIN_SPIKE_WINDOW_MS * self.acq_data.fs / 1000
+                    ),
                 )
                 end_index = self._pulse_end
             else:
                 start_index = dynamic_baseline_start(
-                    self.acq_data.acquisition, spike_index[index - 1], i
+                    self.acq_data.acquisition,
+                    spike_index[index - 1],
+                    i,
+                    min_window_samples=int(
+                        MIN_SPIKE_WINDOW_MS * self.acq_data.fs / 1000
+                    ),
                 )
                 end_index = spike_index[index + 1]
+            # A spike sitting on the pulse edge (or a fused inter-spike
+            # interval) can leave fewer than the two samples `np.gradient`
+            # needs between the window start and the peak; clamp the start so
+            # the pre-peak window stays gradable.
+            start_index = min(start_index, i - 2)
             spike = Spike(
                 self.acq_data.acquisition, start_index, end_index, i, self.acq_data.fs
             )
             spike.find_threshold("percentage")
             spike.find_velocity()
-            if len(spike_list) > 0:
-                spike_list[-1].set_end_index(spike["threshold_index"])
             if spike["max_velocity_mv/ms"] > config.velocity_threshold:
                 spike_list.append(spike)
         return spike_list
 
     def _analyze_spikes(self, spike_list: list[Spike], threshold_method: ThresholdType):
+        # Spike windows depend on each other, so the analysis runs in three
+        # passes (BUG-40 owner semantics): thresholds never read
+        # ``end_index``, window ends read the next spike's threshold, and
+        # the measurements read the final windows.
+        #
+        # Pass 1: the configured threshold for every kept spike. The
+        # ``allen_institute`` criterion keeps using the velocities stored at
+        # construction time (the previous per-spike loop mixed recomputed
+        # and construction-time velocities depending on iteration order).
         for spike in spike_list:
             if threshold_method == "allen_institute":
                 thresholds = [i["max_velocity_mv/ms"] for i in spike_list]
-                spike.analyze(threshold_method, np.mean(thresholds) * 0.05)
+                spike.find_threshold(threshold_method, np.mean(thresholds) * 0.05)
             else:
-                spike.analyze(threshold_method)
+                spike.find_threshold(threshold_method)
+        # Pass 2: each spike's window ends at the NEXT spike's threshold, so
+        # every window keeps its full AHP excursion (fall, trough and
+        # recovery) and ends where the next upstroke passes threshold; the
+        # windows may therefore overlap (they extend past the next spike's
+        # window start -- owner: "spikes can end after the start of the next
+        # spike waveform"). The end is floored at the spike's own inter-spike
+        # trough + 1: threshold methods can fire before the previous spike's
+        # AHP trough on pulled-back windows (``third_derivative`` does on a
+        # 6 ms doublet), which would cut the trough back out of the window
+        # (BUG-39). The last kept spike ends at the pulse end, so a
+        # detected-but-dropped peak never bounds a window.
+        acquisition = self.acq_data.acquisition
+        for prev, nxt in zip(spike_list, spike_list[1:]):
+            prev_peak = int(prev["peak_index"])
+            nxt_peak = int(nxt["peak_index"])
+            trough = int(np.argmin(acquisition[prev_peak:nxt_peak])) + prev_peak
+            prev.set_end_index(max(int(nxt["threshold_index"]), trough + 1))
+        if spike_list:
+            spike_list[-1].set_end_index(self._pulse_end)
+        # Pass 3: the measurements, on the final windows.
+        for spike in spike_list:
+            spike.find_width()
+            spike.find_auc()
+            spike.find_ahp()
+            spike.find_velocity()
+            spike.find_acceleration()
+            spike.prespike_velocity()
         return spike_list
 
     def get_delta_v(
@@ -385,6 +465,28 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             y = np.array([])
         return x, y
 
+    def mem_tau_fit_curve(self) -> PlotOutput:
+        """Get x/y arrays for plotting the fitted membrane charging curve.
+
+        Returns:
+            A tuple ``(x, y)`` where:
+
+            - ``x``: Array of shape ``(1,n)`` giving the fit times in ms
+            (absolute, from the acquisition start).
+            - ``y``: Array of shape ``(1,n)`` giving the fitted voltage in
+            mV over the charging window.
+        """
+        if self["mem_tau_fit"] is not None:
+            start = self._pulse_start
+            end = int(self["sag_index"])
+            x = np.arange(0, end - start)
+            y = self["mem_tau_fit"].predict(x / self.acq_data.s_r_c)
+            x = (x + start) / self.acq_data.s_r_c
+        else:
+            x = np.array([])
+            y = np.array([])
+        return x, y
+
     def delta_v(self) -> PlotOutput:
         """Get x/y coordinates for plotting the acquisition delta V size. The line
         goes from the baseline to the steady state. The line is centered start of the
@@ -403,10 +505,13 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
         return x, y
 
     def min_velocity(self):
-        return self._get_spike_data("min_velocity_mv/ms", "min_velocity_index")
+        # x = time (ms) from the index key, y = the velocity value; the
+        # arguments were swapped before C8e, which returned the velocity
+        # divided by the sample-rate conversion as "x".
+        return self._get_spike_data("min_velocity_index", "min_velocity_mv/ms")
 
     def max_velocity(self):
-        return self._get_spike_data("max_velocity_mv/ms", "max_velocity_index")
+        return self._get_spike_data("max_velocity_index", "max_velocity_mv/ms")
 
     def derivative(self) -> PlotOutput:
         return np.arange(
@@ -416,7 +521,9 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
     def iei_fit(self) -> dict[str, float]:
         if len(self._spikes) > 3:
             fit = SExpDecay()
-            spike_peaks = [i["peak_index"] for i in self._spikes] / self.acq_data.fs
+            spike_peaks = (
+                np.array([i["peak_index"] for i in self._spikes]) / self.acq_data.fs
+            )
             ieis = np.diff(spike_peaks)
 
             params = fit.fit(
@@ -498,6 +605,14 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             sag_fit_data = sag_fit_data.params._asdict()
             sag_fit_data = {f"sag_fit_{k}": v for k, v in sag_fit_data.items()}
             acq_data.update(sag_fit_data)
+
+        mem_tau_fit = acq_data.pop("mem_tau_fit")
+        if mem_tau_fit is not None:
+            mem_tau_fit_data = mem_tau_fit.params._asdict()
+            mem_tau_fit_data = {
+                f"mem_tau_fit_{k}": v for k, v in mem_tau_fit_data.items()
+            }
+            acq_data.update(mem_tau_fit_data)
 
         acq_data["epoch"] = self.acq_data.epoch
         acq_data["acq_number"] = self.acq_data.acq_number

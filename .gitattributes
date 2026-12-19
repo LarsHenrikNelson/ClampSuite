@@ -1,0 +1,3 @@
+*.abf binary
+tests/data/json/** -text
+*.xlsx binary

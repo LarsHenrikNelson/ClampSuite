@@ -1,11 +1,9 @@
 from dataclasses import dataclass
-from typing import ClassVar, Literal
+from typing import ClassVar
 
 import numpy as np
 from scipy import interpolate, signal
-from scipy.signal import decimate
 
-from ..functions.curve_fit import DExpDecay, SExpDecay
 from .base import Preprocessor, register_preprocessor
 
 
@@ -69,7 +67,7 @@ class Polyphase(Resample):
         return self.up / self.down
 
     def __call__(self, array: np.ndarray, fs: float) -> np.ndarray:
-        y_up = signal.resample_poly(array - array[0], 8, 2) + array[0]
+        y_up = signal.resample_poly(array - array[0], self.up, self.down) + array[0]
         return y_up
 
 

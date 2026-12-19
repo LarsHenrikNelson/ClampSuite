@@ -1,6 +1,5 @@
-from typing import Any, ClassVar, NamedTuple, Protocol, runtime_checkable
+from typing import ClassVar
 
-from ..loader.acquisition_data import AcquisitionData
 from .base import (
     BaseAcquisitionAnalysis,
     BaseAcquisitionConfig,

@@ -1,7 +1,6 @@
 from typing import NamedTuple
 
 import numpy as np
-from scipy.optimize import curve_fit
 
 from .curve_fit_base import CurveFitBase
 
