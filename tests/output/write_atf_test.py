@@ -12,8 +12,8 @@ import pytest
 from clampsuite.output import write_atf
 
 FS = 10_000.0
-# Relative error allowed by the writer's number format.
-RTOL = 1e-5
+# Relative error allowed by the writer's number format (10 significant digits).
+RTOL = 1e-9
 
 
 def read_atf(path: Path) -> tuple[list[str], np.ndarray]:
@@ -28,7 +28,10 @@ def test_header_lines(tmp_path):
     write_atf(np.zeros((64, 2)), FS, path=tmp_path / "h.atf")
     header, table = read_atf(tmp_path / "h.atf")
     assert header[0] == "ATF\t1.0"
-    assert header[1].split()[0] == "0"
+    # 0 optional header records, then the column count (time + 2 signals);
+    # it was one too many before C8j
+    assert header[1] == "0\t3"
+    assert header[2] == '""\t""\t""'
     assert table.shape == (64, 3)
 
 
@@ -47,7 +50,8 @@ def test_round_trip_multi_channel(tmp_path):
 def test_one_dimensional_input_is_one_column(tmp_path):
     data = np.linspace(-50, 50, 128)
     write_atf(data, FS, path=tmp_path / "one.atf")
-    _, table = read_atf(tmp_path / "one.atf")
+    header, table = read_atf(tmp_path / "one.atf")
+    assert header[1] == "0\t2"
     assert table.shape == (128, 2)
     np.testing.assert_allclose(table[:, 1], data, rtol=RTOL, atol=1e-12)
 
@@ -73,12 +77,25 @@ def test_pads_to_multiple_of_64_with_zeros(tmp_path, n_samples, n_rows):
     np.testing.assert_allclose(table[:, 0], np.arange(n_rows) / FS, rtol=RTOL)
 
 
-@pytest.mark.parametrize("fs", [1_000, 10_000.0, 20_000])
+@pytest.mark.parametrize("fs", [1_000, 10_000.0, 20_000, 44_100.0])
 def test_time_column_follows_sample_rate(tmp_path, fs):
     write_atf(np.zeros(256), fs, path=tmp_path / "t.atf")
     _, table = read_atf(tmp_path / "t.atf")
     assert table[0, 0] == 0.0
+    np.testing.assert_allclose(np.diff(table[:, 0]), 1 / fs, rtol=1e-6)
+
+
+@pytest.mark.parametrize(("fs", "seconds"), [(20_000, 20), (10_000, 120)])
+def test_long_recording_time_stamps_stay_distinct(tmp_path, fs, seconds):
+    # 6 significant digits repeated time stamps past 10 s at 20 kHz (100 000
+    # duplicates in 20 s) and past 100 s at 10 kHz
+    n = fs * seconds
+    data = 100 * np.sin(2 * np.pi * np.arange(n) / fs)
+    write_atf(data, fs, path=tmp_path / "long.atf")
+    _, table = read_atf(tmp_path / "long.atf")
+    assert table.shape == (n, 2)
     np.testing.assert_allclose(np.diff(table[:, 0]), 1 / fs, rtol=1e-4)
+    np.testing.assert_allclose(table[:, 1], data, rtol=RTOL, atol=1e-12)
 
 
 def test_directory_path_uses_filename(tmp_path):
@@ -116,6 +133,7 @@ def test_overwrites_existing_file(tmp_path):
     target = tmp_path / "o.atf"
     write_atf(np.ones((200, 3)), FS, path=target)
     write_atf(np.full(64, 2.0), FS, path=target)
-    _, table = read_atf(target)
+    header, table = read_atf(target)
+    assert header[1] == "0\t2"
     assert table.shape == (64, 2)
     np.testing.assert_array_equal(table[:, 1], 2.0)

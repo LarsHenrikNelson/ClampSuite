@@ -4,14 +4,11 @@ import numpy as np
 
 
 def _atf_header(array: np.ndarray) -> str:
-    cols = array.shape[1] + 1
-    header = f"ATF\t1.0\n0\t{cols}     \n"
-    columns = ""
-    for i in range(cols - 1):
-        columns += '""\t'
-    columns += '""\n'
-    header += columns
-    return header
+    """ATF 1.0 header for ``array`` (time column included): no optional
+    records, the column count, and one empty title per column."""
+    cols = array.shape[1]
+    titles = "\t".join(['""'] * cols)
+    return f"ATF\t1.0\n0\t{cols}\n{titles}\n"
 
 
 def write_atf(
@@ -23,7 +20,9 @@ def write_atf(
     """Writes a numpy array to an .atf file.
 
     Args:
-        data: Must 2D where cols are signals and rows are samples.
+        data: 1D (one signal) or 2D where cols are signals and rows are samples.
+            Written after a time column, with zero padding at the end to a
+            multiple of 64 samples, at 10 significant digits.
         fs: Sample rate of the data
         filename: Filename to use for atf file. Defaults to None.
         path: Path to save .atf file. If path contains .atf, filename is ignored. Defaults to None.
@@ -63,4 +62,6 @@ def write_atf(
     header = _atf_header(output)
     with open(target_path, "w") as wr:
         wr.write(header)
-        np.savetxt(wr, output, delimiter="\t", fmt="%.5e")
+        # 10 significant digits: time stamps stay distinct for long recordings
+        # (6 digits repeated them past 10 s at 20 kHz).
+        np.savetxt(wr, output, delimiter="\t", fmt="%.9e")
