@@ -73,6 +73,7 @@
 | 2026-12-17 | JSON is **read-only legacy**: ClampSuite keeps loading old JSON files (so hand-curated mini/spontaneous events can still be opened) but no longer writes them; C8i is rescoped from a save→load round-trip to a legacy import. A new native format comes in C12 (design open; HDF5 the leading candidate, raw data duplicated in the file) | Owner decision. JSON files are too large (text floats, ~20 bytes/sample: a 20 000-sample current-clamp sweep is ~400 KB). A pointer to the source recording is unreliable because data is often loaded from external drives whose paths change |
 | 2026-12-19 | The legacy JSON import brings in only what means the same in the old and new analysis: the raw recording + metadata (`AcquisitionData`), rejected acquisitions, and the **sample positions** of kept PSC events (`final_events`, peaks, deleted count). The old per-event measurements (`saved_events_dict` amplitudes, taus, rise times…) and the flat old settings (`tmp_*`, `sensitivity`…) are **not** imported; the legacy key fixes (`peak_x`×10, `sample_rate_correction`, `oepsc` defaults) are dropped (no real file needs them) | Owner, during C8i: the module is being deprecated and the old analysis's sample/ms conventions are what the refactor fixed, so translating old measurements would carry the confusion over. The new analysis re-measures events with its own definitions; feeding the kept positions into `PostSynapticAcquisition` (measure these events instead of re-detecting) is a follow-up, not part of C8i |
 | 2026-12-19 | Measuring PSCs at given event positions (curated events) is **format-independent** and lands before C12 as chunk **C8k**; given events **skip screening** (amplitude/rise/decay/spacing criteria) | Owner. Any persistence format stores curated events as sample positions and re-measures them on reopen (C12: derived values are not stored), so the measuring path serves both the legacy JSON import and C12. Hand-kept events were accepted by a human; re-screening could silently drop them. Restoring a whole session (data + preprocessing + configs + curation) stays C12's design |
+| 2026-12-19 | `write_atf` writes every column (time and signals) with 10 significant digits (`%.9e`), and the header declares exactly the columns written (time + signals) | Owner decisions during C8j (BUG-51). 6 digits repeated time stamps in long recordings; the owner chose the higher precision for the data columns too (files ~40 % larger). The extra declared column had been there since the original writer |
 | 2026-12-17 | `adaptation_index` = first ISI / second ISI, and it is not reported for spontaneous spikes | Owner fix after C8h: it divided the first two spike *times*, so it depended on when the recording started; the owner does not remember its source. Early adaptation over the first three spikes is a current-clamp (evoked train) measure, not meaningful for spontaneous firing. `divisor_sfa`, `ai_sfa`, `local_sfa` and CV stay in both analyses |
 
 
@@ -111,7 +112,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8g | Tests: analysis/postsynaptic | C2–C4 | ✅ 2026-12-17 |
 | C8h | Tests: analysis/spontaneous_spikes | C2–C4 | ✅ 2026-12-17 |
 | C8i | Legacy JSON import (read-only) + tests; scanimage audit | C4 | ✅ 2026-12-19 |
-| C8j | Tests: output/write_to_atf | — | ☐ |
+| C8j | Tests: output/write_to_atf | — | ✅ 2026-12-19 |
 | C8k | PSC analysis at given event positions (curated events) | C8g, C8i | ☐ |
 | C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
 | C9a | GUI extraction → `clampsuitegui` | C6 | ☐ |
@@ -335,9 +336,18 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 
 | BUG-50 | `loader/json_loader.py`, `functions/load_functions.py`, `loader/scanimage_loader.py` | (a) `JSONLoader.load_files` returned raw dicts keyed by acquisition, so `ExpManager` could not hand loaded JSON to any analysis (the C6 `incompatible-method-override` ignore); (b) `NumpyDecoder.default` was dead (decoders have no `default`; its fallback raised AttributeError if reached) and the decoder/legacy loader existed twice; (c) the JSON *encoder* existed twice in core with no core caller; (d) `ScanImageLoader` built RC indices with `int(fs/1000)` samples per ms, wrong at sample rates that are not a whole kHz (e.g. 2.5 kHz → 2); identical at whole-kHz rates (network pins unchanged), the non-integer case is unpinned (no such recording) | C8i |
 
+| BUG-51 | `output/write_to_atf.py` | (a) `_atf_header` took the column count from the array that already holds the time column and added 1, so every file declared one column more than it had (time + 1 signal → `0\t3` and three `""` titles over two data columns; also 5 stray spaces after the count); (b) values were written with `%.5e` (6 significant digits), so time stamps repeated past 10 s at 20 kHz (100 000 duplicate stamps in a 20 s file) and past 100 s at 10 kHz. Both fixed per owner; data values round-tripped within ~5e-5 on ±100 pA before the fix | C8j |
+
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-19 — C8j ✅ (committed 53d40db, plus the fix and this entry)
+
+- New `tests/output/write_atf_test.py`: header lines, multi-channel and 1-D round trips, integer input, zero padding to a 64-sample multiple (1/63/64/65/100 samples), the time column at 1–44.1 kHz, path resolution (directory + filename, default `output`, explicit `.atf`/`.ATF` path ignoring `filename`, missing parents, cwd, overwrite). Read back the way `ChirpAcquisition._load_chirp` reads stimulus files (`np.loadtxt`, `skiprows=3`).
+- Probing found **BUG-51** (header declared one column too many; `%.5e` repeated time stamps in long recordings). Owner chose to fix both and write all columns at `%.9e` (decision-log row). 7 of the new tests fail on the pre-fix writer, including a 20 kHz/20 s and a 10 kHz/120 s long-recording test.
+- Deltas: offline **523 → 545 passed**, warnings stay at 1. Coverage 93.31 → **93.48 %**; `output/**` **100 %** (was 83 %). Floor stays 93 (an integer). `ruff check`, `ruff format --check`, `ty check` ✅.
+- Not changed (owner may revisit): the column titles are all empty `""` (no `"Time (s)"`/unit labels; whether Clampex needs them is unverified); 2-D input is not checked for orientation, so a (channels × samples) array silently writes one column per sample; a `path` with a non-`.atf` suffix (e.g. `stim.txt`) is treated as a directory, as the docstring says. Next chunk: **C8k**.
 
 ### 2026-12-19 — Out-of-band: `functions/load_functions.py` removed (C8i follow-up b) ✅
 
