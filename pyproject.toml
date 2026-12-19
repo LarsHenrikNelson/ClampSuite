@@ -112,7 +112,7 @@ omit = [
 # `clampsuite/__main__.py` now omitted as the C7 review suggested). A red
 # gate means real coverage fallout. Per-package targets (functions >= 85 %,
 # analysis/loader/preprocess >= 70 %) are tracked in PLAN.md; loader and the
-# functions stragglers reach their floors in C8i/C10 (85 after C8h). fail_under is an
+# functions stragglers reach their floors in C8i/C10 (85 after C8h, 89 after C8i). fail_under is an
 # integer because coverage's default precision rounds the comparison.
-fail_under = 85
+fail_under = 89
 

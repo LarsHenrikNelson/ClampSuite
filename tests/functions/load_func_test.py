@@ -5,7 +5,6 @@ import pytest
 from clampsuite.functions.load_functions import (
     find_stim_pulse_data,
     find_stim_pulses,
-    load_json_file,
     load_mat,
     load_scanimage_file,
 )
@@ -35,11 +34,6 @@ def test_download():
 
 def test_load_scanimage(current_clamp_data_scanimage):
     out = load_scanimage_file(current_clamp_data_scanimage[0])
-    assert out["array"].size > 0
-
-
-def test_load_json(current_clamp_data_json):
-    out = load_json_file(current_clamp_data_json[0])
     assert out["array"].size > 0
 
 

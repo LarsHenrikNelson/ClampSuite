@@ -3,8 +3,11 @@
 Real files saved by the old ClampSuite GUI (v0.0.5). They are the offline
 fixtures for the legacy JSON import (C8i in `PLAN.md`): ClampSuite still reads
 these files so that old saved work, especially hand-curated events, can be
-opened, but it no longer writes them. The full experiment folders live on GIN
-(`CSJSON_DATA_URL` in `tests/data_downloads.py`).
+opened, but it no longer writes them. Larger sets live on GIN
+(`CSJSON_DATA_URL` in `tests/data_downloads.py`): `msn_current_clamp`
+(AD0_1–33, the same recordings as the ScanImage `msn_current_clamp` set) and
+`msn_epsc` (the first 10 acquisitions, AD0_44–53, of mEPSC experiment
+`2024_03_07_2`, plus its YAML and xlsx, which cover AD0_31–60).
 
 ## `2024_03_20_8/` — mEPSC, one epoch (trimmed)
 
