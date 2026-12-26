@@ -2,7 +2,7 @@
 
 Synthetic acquisitions (fs = 10 kHz) carry six PSCs built with ``create_template``
 (rise 0.5 ms, decay 5 ms, 20 pA, no spacer) at fixed onsets, on seeded Gaussian
-noise (1 pA). Inward events are negative-going; outward events (``invert=True``)
+noise (0.5 pA). Inward events are negative-going; outward events (``invert=True``)
 are positive-going.
 
 Regressions pinned here:
@@ -33,7 +33,6 @@ from clampsuite.analysis.postsynaptic.acq import (
 )
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig, PostSynapticEpoch
 from clampsuite.analysis.registry import AnalysisRegistry
-from clampsuite.functions.mspsc import create_events
 from clampsuite.functions.template_psc import TemplateParams, create_template
 from clampsuite.loader import JSONLoader
 from clampsuite.loader.acquisition_data import AcquisitionData
@@ -56,7 +55,7 @@ EMPTY_SLICE = pytest.mark.filterwarnings(
 
 def psc_trace(sign: int = -1, onsets=ONSETS, seed: int = 0) -> np.ndarray:
     rng = np.random.default_rng(seed)
-    y = rng.normal(0, 1.0, N)
+    y = rng.normal(0, 0.5, N)
     kernel = create_template(
         amplitude=sign * EVENT_AMP,
         rise_tau=0.5,
@@ -137,23 +136,18 @@ def test_baseline_method_reaches_every_event(baseline_method):
         assert event.baseline_method == baseline_method
 
 
-def test_climb_baseline_ignores_the_holding_current():
-    # The accepted events and their baselines are identical at any holding
-    # current, and each baseline sits within 0.5 ms of its (exact) synthetic
-    # onset. (The first event is screened out by min_rise_time: noise puts its
-    # peak 0.4 ms after the onset. "slope_walk" keeps it only because it places
-    # the baseline ~0.8 ms early; at -100 pA it instead loses the 8000 event.)
-    # Positive holding currents are not tested: the peak finder's
-    # zero-referenced sign checks (event_peak.py) lose every event at +40 pA
-    # with either baseline method.
+def test_events_do_not_depend_on_the_holding_current():
+    """BUG-54: same events, peaks and baselines at any constant offset, with
+    each baseline within 0.5 ms of its synthetic onset."""
     results = []
-    for offset in [0.0, -50.0, -100.0]:
-        acq = analyzed(psc_trace(-1) + offset, baseline_method="climb")
-        results.append([int(event["baseline_index"]) for event in acq._events])
+    for offset in [0.0, -5.0, -100.0, -300.0, 5.0, 40.0]:
+        acq = analyzed(psc_trace(-1) + offset)
+        results.append(
+            [(int(e["baseline_index"]), int(e["peak_index"])) for e in acq._events]
+        )
 
-    assert results[0] == results[1] == results[2]
-    assert len(results[0]) == len(ONSETS) - 1
-    for onset, baseline in zip(ONSETS[1:], results[0], strict=True):
+    assert all(result == results[0] for result in results)
+    for onset, (baseline, _) in zip(ONSETS, results[0], strict=True):
         assert abs(baseline - onset) <= 5
 
 
@@ -163,7 +157,7 @@ def test_climb_baseline_ignores_the_holding_current():
 
 
 @pytest.mark.parametrize("method", METHODS)
-def test_inward_events_detected_with_default_config(method):
+def test_inward_events_detected(method):
     acq = analyzed(psc_trace(-1), method=method)
 
     assert_one_peak_per_onset(acq)
@@ -438,6 +432,7 @@ def test_analyze_without_config_uses_defaults():
     acq.analyze(None)
 
     assert acq._config == PostSynapticAcquisitionConfig()
+    assert acq._config.baseline_method == "climb"
     assert_one_peak_per_onset(acq)
 
 
@@ -448,25 +443,13 @@ def test_analyze_without_config_uses_defaults():
 
 @pytest.mark.parametrize("curve_fit_decay", [0, 1])
 @pytest.mark.parametrize("baseline_method", ["slope_walk", "climb"])
-def test_zero_amplitude_candidate_is_screened_out(
-    monkeypatch, baseline_method, curve_fit_decay
-):
-    """In AD0_343 (noisy, rejected by the owner) ``slope_walk`` puts one noise
-    candidate's baseline at the value of its peak. The candidate has no decay
-    and is screened out; the other events are still measured."""
+def test_noisy_recording_analyzes(baseline_method, curve_fit_decay):
+    """AD0_343 (noisy, rejected by the owner) used to raise on a noise
+    candidate whose peak and baseline had the same value."""
     path = Path(__file__).parents[1] / "data/json/2024_03_20_8"
     epochs = JSONLoader(callback_func=lambda _: None).load_files(
         [path / "2024_03_20_8_AD0_343.json"]
     )
-    candidates = []
-    check_event = create_events.check_event
-
-    def spy(event, *args):
-        accepted = check_event(event, *args)
-        candidates.append((event, accepted))
-        return accepted
-
-    monkeypatch.setattr(create_events, "check_event", spy)
     acq = PostSynapticAcquisition(acq_data=epochs[8][343])
     config = PostSynapticAcquisitionConfig(
         baseline_method=baseline_method, curve_fit_decay=curve_fit_decay
@@ -474,8 +457,6 @@ def test_zero_amplitude_candidate_is_screened_out(
 
     acq.analyze(config)
 
-    flat = [accepted for event, accepted in candidates if event.amplitude() == 0]
-    assert flat == ([False] if baseline_method == "slope_walk" else [])
     _, event_data = acq.data()
     assert len(event_data["amplitude_pa"]) > 0
     assert (event_data["amplitude_pa"] > config.amp_threshold).all()

@@ -364,11 +364,17 @@ def test_find_peak_returns_minus_one_without_an_event():
     assert find_peak(window, FS, adjust_pos=10) == -1
 
 
-def test_find_peak_handles_positive_going_events():
-    window = -clean_event_array()[185:485]
+@pytest.mark.parametrize("offset", [-300.0, -100.0, -5.0, 5.0, 40.0, 100.0])
+def test_find_peak_ignores_a_constant_offset(offset):
+    # BUG-54: heights were measured from zero, so the holding current moved
+    # the peak and a positive one flipped the window.
+    window = clean_event_array()[185:485]
+    window = window + 1.5 * white_noise_psd(window.size, seed=7)
 
-    # The fallback polarity search finds the maximum of the raw event.
-    assert find_peak(window, FS, adjust_pos=10) == 22
+    expected = find_peak(window, FS, adjust_pos=10)
+
+    assert abs(expected - 22) <= 5
+    assert find_peak(window + offset, FS, adjust_pos=10) == expected
 
 
 def test_peak_corr_keeps_the_reported_peak_without_a_deeper_minimum():
@@ -377,6 +383,8 @@ def test_peak_corr_keeps_the_reported_peak_without_a_deeper_minimum():
     window[70:76] = -20.0  # the reported peak
 
     assert _peak_corr(window, 70, S_R_C) == 70
+    # 15 of 20 pA stays below 85 % at any holding current (BUG-54).
+    assert _peak_corr(window - 100, 70, S_R_C) == 70
 
 
 def test_peak_corr_moves_to_an_earlier_deeper_minimum():
@@ -443,7 +451,7 @@ def test_find_baseline_climb_window_starting_inside_the_rise():
 def test_find_event_baseline_dispatches_by_method():
     window = clean_event_array()[185:485]
 
-    assert find_event_baseline(window, 22, FS) == find_baseline(window, 22, FS)
+    assert find_event_baseline(window, 22, FS) == 15  # climb
     assert find_event_baseline(window, 22, FS, "slope_walk") == 4
     assert find_event_baseline(window, 22, FS, "climb") == 15
     with pytest.raises(ValueError, match="Unknown baseline method"):
@@ -513,15 +521,15 @@ def test_analyze_full_lifecycle_inward_event():
     event = make_event()
 
     assert event["peak_index"] == 207  # onset + 7
-    assert event["baseline_index"] == 189
+    assert event["baseline_index"] == 200  # the onset
     assert event.amplitude() == pytest.approx(19.7729, abs=1e-3)
-    assert event.rise_time() == pytest.approx(1.8, abs=1e-6)
-    assert event.rise_time(output_type="samples") == 18
+    assert event.rise_time() == pytest.approx(0.7, abs=1e-6)
+    assert event.rise_time(output_type="samples") == 7
     # est_tau is the decay tau from the peak (old final_tau_x):
     # ~5 ms for a 5 ms decay; the rise is excluded.
     assert event.est_tau() == pytest.approx(5.255, abs=5e-3)
     assert event.est_tau(output_type="samples") == pytest.approx(52.55, abs=0.1)
-    assert event.rise_rate() == pytest.approx(10.985, abs=1e-2)
+    assert event.rise_rate() == pytest.approx(28.247, abs=1e-2)
     assert event["est_tau_y"] == pytest.approx(-7.274, abs=1e-2)
 
 
@@ -532,8 +540,8 @@ def test_rise_rate_regress_is_positive_in_both_output_types():
 
     # The abs used to be applied to the samples branch only, so the
     # default ms output was signed for inward events.
-    assert per_ms == pytest.approx(13.229, abs=1e-2)
-    assert per_sample == pytest.approx(1.3229, abs=1e-3)
+    assert per_ms == pytest.approx(33.946, abs=1e-2)
+    assert per_sample == pytest.approx(3.3946, abs=1e-3)
     assert per_ms == pytest.approx(per_sample * (FS / 1000), rel=1e-6)
 
 
@@ -541,7 +549,7 @@ def test_peak_and_baseline_accessors():
     event = make_event()
 
     assert event.peak() == (20.7, clean_event_array()[207])
-    assert event.baseline() == (18.9, clean_event_array()[189])
+    assert event.baseline() == (20.0, clean_event_array()[200])
 
 
 def test_analyze_outward_event_with_invert():
@@ -555,23 +563,22 @@ def test_analyze_outward_event_with_invert():
     event.analyze()
 
     assert event["peak_index"] == 207
-    assert event["baseline_index"] == 189
+    assert event["baseline_index"] == 200
     assert event.amplitude() == pytest.approx(19.7729, abs=1e-3)
     assert event.est_tau() == pytest.approx(5.255, abs=5e-3)
     # est_tau_y is mirrored back into the raw (outward) frame.
     assert event["est_tau_y"] == pytest.approx(7.274, abs=1e-2)
 
 
-def test_analyze_positive_event_without_invert():
+def test_event_direction_comes_only_from_invert():
+    """An outward event analyzed as inward is not found (it used to be flipped
+    by a zero-referenced sign check, BUG-54)."""
     event = PostsynapticEvent(
         array=-clean_event_array(), fs=FS, start_index=185, event_length=30.0
     )
     event.analyze()
 
-    # The peak/baseline search auto-detects the polarity.
-    assert event["peak_index"] == 207
-    assert event.amplitude() == pytest.approx(19.7729, abs=1e-3)
-    assert event.est_tau() == pytest.approx(5.255, abs=5e-3)
+    assert event["peak_index"] == -1
 
 
 def test_analyze_without_a_peak_stays_unfound():
@@ -715,9 +722,9 @@ def test_data_keys_and_values():
     ]
     assert data["amplitude_pa"] == pytest.approx(19.7729, abs=1e-3)
     assert data["est_tau_ms"] == pytest.approx(5.255, abs=5e-3)
-    assert data["rise_time_ms"] == pytest.approx(1.8, abs=1e-6)
-    assert data["rise_rate_pa/ms"] == pytest.approx(10.985, abs=1e-2)
-    assert data["rise_rate_pa/ms_regress"] == pytest.approx(13.229, abs=1e-2)
+    assert data["rise_time_ms"] == pytest.approx(0.7, abs=1e-6)
+    assert data["rise_rate_pa/ms"] == pytest.approx(28.247, abs=1e-2)
+    assert data["rise_rate_pa/ms_regress"] == pytest.approx(33.946, abs=1e-2)
     assert data["peak_ms"] == pytest.approx(20.7)
 
 
@@ -746,7 +753,7 @@ def test_data_output_type_samples():
 
     # The keys keep their legacy _ms names but carry sample values.
     assert data["est_tau_ms"] == pytest.approx(52.55, abs=0.1)
-    assert data["rise_time_ms"] == pytest.approx(18)
+    assert data["rise_time_ms"] == pytest.approx(7)
 
 
 def test_analyze_noisy_event_matches_single_event_geometry():
@@ -756,11 +763,11 @@ def test_analyze_noisy_event_matches_single_event_geometry():
     event.analyze()
 
     assert event["peak_index"] == 207
-    assert event["baseline_index"] == 191
-    assert event.amplitude() == pytest.approx(23.224, abs=5e-3)
-    assert event.rise_time() == pytest.approx(1.6, abs=1e-6)
-    assert event.est_tau() == pytest.approx(5.9, abs=5e-3)
-    assert event.rise_rate_regress() == pytest.approx(16.536, abs=5e-3)
+    assert event["baseline_index"] == 199
+    assert event.amplitude() == pytest.approx(24.602, abs=5e-3)
+    assert event.rise_time() == pytest.approx(0.8, abs=1e-6)
+    assert event.est_tau() == pytest.approx(7.0, abs=5e-3)
+    assert event.rise_rate_regress() == pytest.approx(35.189, abs=5e-3)
 
 
 # ---------------------------------------------------------------------------
@@ -813,7 +820,7 @@ def test_est_tau_measures_decay_from_the_peak():
     event = make_event()
 
     assert event.est_tau() == pytest.approx(5.255, abs=5e-3)
-    assert event.est_tau() + event.rise_time() == pytest.approx(7.055, abs=5e-3)
+    assert event.est_tau() + event.rise_time() == pytest.approx(5.955, abs=5e-3)
     assert event.est_tau() > event.rise_time()
 
 
@@ -840,16 +847,6 @@ def test_check_event_rejects_start_after_peak():
     event["start_index"] = 300  # 30 ms, after the 20.7 ms peak
 
     assert not check_event(event, None, CRITERIA)
-
-
-def test_peak_corr_flips_positive_going_events():
-    window = np.zeros(200)
-    window[35] = 18.0
-    window[70] = 20.0  # the reported peak, positive-going
-
-    # The function flips positive peaks and still finds the deeper
-    # earlier minimum of the mirrored signal.
-    assert _peak_corr(window, 70, S_R_C) == 35
 
 
 @pytest.mark.filterwarnings("ignore:Mean of empty slice")
@@ -886,7 +883,14 @@ def test_check_event_decay_rise_rejects_fast_decays():
     # regressed baseline-anchored est_tau this branch could never fire.)
     fast = np.zeros(4000)
     add_event(fast, onset=993, amplitude=-15.0, decay_tau=1.0)
-    event = PostsynapticEvent(array=fast, fs=FS, start_index=978, event_length=30.0)
+    # slope_walk's early baseline makes the rise longer than the decay.
+    event = PostsynapticEvent(
+        array=fast,
+        fs=FS,
+        start_index=978,
+        event_length=30.0,
+        baseline_method="slope_walk",
+    )
     event.find_peak()
     event.find_baseline()
     event.estimate_decay()
@@ -906,3 +910,13 @@ def test_check_event_min_decay_time_uses_the_decay_tau():
 
     assert check_event(event, None, CRITERIA._replace(min_decay_time=3))
     assert not check_event(event, None, CRITERIA._replace(min_decay_time=6))
+
+
+def test_check_event_rejects_a_zero_amplitude_event():
+    # BUG-52: peak and baseline at the same value; the decay tau is NaN.
+    event = make_event()
+    event["baseline_index"] = event["peak_index"]
+    event.estimate_decay()
+
+    assert np.isnan(event.est_tau())
+    assert not check_event(event, None, CRITERIA)

@@ -29,10 +29,10 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     currents, ``True`` for outward (positive-going) ones. The analysis derives the
     template's sign from it, so only ``|template_params.amplitude|`` matters.
 
-    ``baseline_method`` picks the event-baseline finder: ``"slope_walk"`` (the
-    original algorithm, default) or ``"climb"`` (walks back up the rise to the
-    pre-event top and returns the knee where the drop begins; independent of the
-    holding current). Both are kept so they can be compared on real data.
+    ``baseline_method`` picks the event-baseline finder: ``"climb"`` (default;
+    walks back up the rise to the pre-event top and returns the knee where the
+    drop begins; independent of the holding current) or ``"slope_walk"`` (the
+    original algorithm; its result depends on the holding current).
     """
 
     @staticmethod
@@ -51,7 +51,7 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     invert: bool = False
     method: EventMethods = "weiner"
     curve_fit_decay: Literal[0, 1, 2] = 0
-    baseline_method: BaselineMethods = "slope_walk"
+    baseline_method: BaselineMethods = "climb"
 
 
 @register_acquisition
