@@ -76,8 +76,10 @@
 | 2026-12-19 | `write_atf` writes every column (time and signals) with 10 significant digits (`%.9e`), and the header declares exactly the columns written (time + signals) | Owner decisions during C8j (BUG-51). 6 digits repeated time stamps in long recordings; the owner chose the higher precision for the data columns too (files ~40 % larger). The extra declared column had been there since the original writer |
 | 2026-12-19 | `write_atf(data, fs, path)`: one required path (`.atf` appended when the name does not end in it); a 2-D array with more columns than rows is written as given with a `UserWarning` (likely transposed); column titles stay empty `""` | Owner, after C8j. The filename + path pair (directory vs file decided by the suffix, cwd defaults) was ambiguous; `write_atf` was never released, so no deprecation. Clampex reads column 0 as time and ignores the titles (owner) |
 | 2026-12-17 | `adaptation_index` = first ISI / second ISI, and it is not reported for spontaneous spikes | Owner fix after C8h: it divided the first two spike *times*, so it depended on when the recording started; the owner does not remember its source. Early adaptation over the first three spikes is a current-clamp (evoked train) measure, not meaningful for spontaneous firing. `divisor_sfa`, `ai_sfa`, `local_sfa` and CV stay in both analyses |
-
-
+| 2026-12-26 | The GUI stays in Python (PySide6 + pyqtgraph); no Tauri/Rust rewrite (**owner agreed, provided the G1 performance budget is met**). Plotting is rebuilt around one decimating trace component | Measured (§6 "GUI rebuild"): the lag comes from how the old GUI uses pyqtgraph, not from Python. A prototype redraws a region drag in ~11–16 ms versus ~56–67 ms today (10 s at 10 kHz, 50 events), and stays there at 60 s, where the old design takes ~330–410 ms. A Rust front end would still need Python for the analysis, plus an IPC layer and a second language. Revisit only if the G1 budget is missed |
+| 2026-12-26 | v0.1.0 of core ships without waiting for the GUI, which becomes its own package (**owner confirmed**). **PROPOSED:** C9a moves the old GUI as is, then the new repo rebuilds it view by view (G1–G6) instead of repairing it | The old GUI opens but cannot load a file: `QExpManager` never initializes `ExpManager`, and 16 of the 21 manager attributes it uses no longer exist. Nothing that works is lost by releasing core first |
+| 2026-12-26 | Hand curation of **PSC events** lives in core (chunk C8l), not in the GUI, and lands before the v0.1.0 tag (**owner approved**) | Scripts, the GUI and C12 all need the same edits. The GUI pins `clampsuite>=0.1,<0.2`, so the API it depends on should be in 0.1.0 |
+| 2026-12-26 | No manual event editing for **current clamp**: no hand-set thresholds, no hand-added spikes (owner) | Threshold methods are more deterministic than hand edits (the owner rates the piecewise method best so far), and detection settings plus the much better SNR than PSCs make missed spikes rare. To change a result, change the settings and re-analyze |
 
 ## 4. Command reference
 
@@ -114,10 +116,18 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8h | Tests: analysis/spontaneous_spikes | C2–C4 | ✅ 2026-12-17 |
 | C8i | Legacy JSON import (read-only) + tests; scanimage audit | C4 | ✅ 2026-12-19 |
 | C8j | Tests: output/write_to_atf | — | ✅ 2026-12-19 |
-| C8k | PSC analysis at given event positions (curated events) | C8g, C8i | ☐ |
-| C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
+| C8k-0 | **NEXT:** fix BUG-52 (PSC analysis crash on AD0_343) | C8g | ☐ |
 | C9a | GUI extraction → `clampsuitegui` | C6 | ☐ |
-| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8, C9a | ☐ |
+| C8k | PSC analysis at given event positions (curated events) | C8k-0, C8i | ☐ |
+| C8l | Curation API in core: edit PSC events, add/remove spontaneous spikes, reject acquisitions, progress/cancel | C8k | ☐ |
+| C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
+| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a | ☐ |
+| G1 | GUI repo: `TraceView` plotting component + benchmark | C9a | ☐ proposed |
+| G2 | GUI repo: session model, workers, load/setup screen | C9a | ☐ proposed |
+| G3 | GUI repo: PSC curation view | G1, G2, C8l | ☐ proposed |
+| G4 | GUI repo: current clamp, spontaneous spikes, chirp views | G1, G2, C8l | ☐ proposed |
+| G5 | GUI repo: results tables/plots, export, preferences; delete old code | G3, G4 | ☐ proposed |
+| G6 | GUI repo: installers/release `clampsuitegui` 0.1.0 | G5, C10 | ☐ proposed |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
 | C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
 | C11c | PSC joint multi-event fit | C11b | ⏸ optional |
@@ -196,6 +206,14 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
   - Fixtures: **offline** — `tests/data/json/2024_03_20_8/` (committed 2026-12-17; see its README): AD0_343 (rejected via the YAML, 19 events) and AD0_344 (accepted, 15 kept / 5 deleted), unmodified, plus the experiment's YAML and xlsx; tests compare AD0_344's imported events with its rows in the xlsx `Raw data` sheet and check that AD0_343 is rejected. **Network** — the owner is uploading the full folder to GIN under `CS_JSON/` (mEPSC set; name to be confirmed, then added to `URLS` in `tests/data_downloads.py`) for the whole-folder check (all 30 acquisitions → the xlsx's 197 events); `msn_current_clamp` JSON (AD0_1…33) is already there for the current-clamp import. GIN returns HTTP 403 to automated directory listing, so file names must be known.
 - **C8j** `output/write_to_atf.py` round-trip via `tmp_path`.
 
+### C8k-0 — Fix BUG-52: PSC analysis crash (do this first)
+**Goal:** one unmeasurable event can no longer abort a whole acquisition.
+- Reproduce: `PostSynapticAcquisition.analyze()` with default settings on `tests/data/json/2024_03_20_8/2024_03_20_8_AD0_343.json` raises `IndexError` in `estimate_decay` (peak and baseline at the same value).
+- `functions/curve_fit/decay_fit.py::estimate_decay`: return NaN for a zero-amplitude event. Check that the callers cope with a NaN `est_tau_index` (`est_tau`, `curve_fit_decay`, `check_event`), and that screening rejects such an event under default settings.
+- Look at why `slope_walk` puts the baseline at the peak's value on that event; if it is a separate baseline defect, log it rather than widen this chunk.
+- Tests: unit test for the zero-amplitude case, plus AD0_343 analyzed with both baseline methods.
+**Done when:** AD0_343 analyzes with default settings; offline suite green, coverage floor held; `ruff check`, `ruff format --check`, `ty check` exit 0.
+
 ### C8k — PSC analysis at given event positions (curated events)
 **Goal:** the postsynaptic analysis can measure a given list of events instead of detecting them, so curated events (legacy JSON now, C12 later) survive a reload. Decision log 2026-12-19.
 - `PostSynapticAcquisition.analyze(config, event_positions=None)`: when positions are given, skip detection (`deconvolve_array`/`template_match`/`find_events`) **and screening** (`check_event`); build one `PostsynapticEvent` per position (start index = the given position, as the old GUI's `_event_pos`), then `find_peak` → `find_baseline` → `estimate_decay` → `curve_fit_decay` as today. Positions too close to the end for `event_length` and duplicate peaks: decide during the chunk (drop with a warning vs raise), keep it explicit. `data()`/epoch tables unchanged.
@@ -207,6 +225,23 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 - Tests: given positions bypass detection and screening (an event that fails screening is kept); empty positions → zero events and `freq_hz` 0; end-of-trace and duplicate handling; resample scaling; inward and outward; the legacy JSON → `ExpManager` → `features()` path on the committed fixture (AD0_343 skipped as rejected, AD0_344 gives 15 events whose peaks match the xlsx); network: the 64/66 pin on the two sets.
 **Done when:** offline suite green, coverage floor held or raised; `ruff check`, `ruff format --check`, `ty check` exit 0.
 
+### C8l — Curation API in core (approved 2026-12-26)
+**Goal:** everything the GUI does to results by hand is a tested core call, so the GUI only displays and forwards clicks.
+- **Design: indices are the only editable state.** `PostsynapticEvent` already derives amplitude, rise time, rise rate and `est_tau()` from `peak_index`/`baseline_index` on request. Only `est_tau_index`/`est_tau_y` and the decay fit are stored results that go stale. Probed 2026-12-26 on AD0_344 (9 events, 100 000 samples): change an index, then re-run `estimate_decay` + `curve_fit_decay`; every value updates, and undoing the edit restores the original numbers. Cost per edit: 0.03 ms without a fit, ~6 ms with a single-exponential fit.
+- `PostsynapticEvent.update(peak_index=None, baseline_index=None)`: one method for both edits. Validates, sets, re-measures. The event remembers its fit type.
+- Validation (all reproduced in the probe): peak == baseline and peak past the window raise obscure errors; peak before baseline silently gives a negative rise time. Raise a clear `ValueError` and leave the event unchanged. A baseline before the window start works and stays allowed.
+- `PostSynapticAcquisition`: `add_event(index)`, `remove_event(event_id)`, `update_event(event_id, ...)`. Adding reuses C8k's measuring path, no screening. An edit refits the previous event as well, because its fit window ends at the next event's baseline. Events stay sorted by position with a stable id, which replaces the old GUI's `sort_index` bookkeeping. Split `analyze()` into detect and measure steps so C8k and editing share the second one.
+- All edits take sample indices; the GUI converts from ms once.
+- **Trace access:** `AcquisitionData.acquisition` re-runs the preprocessors on every read (0.1 ms bare, ~23 ms with one 351-tap FIR filter on 100 000 samples). Events hold the array from `analyze()`, so editing is unaffected, but plot helpers and `data()` read the property. Cache it, invalidated when a preprocessor is added or gain/offset/array change.
+- **Scope:** PSC events first (add, remove, move peak/baseline). Then spontaneous spikes: **add and remove only**. Current clamp gets no manual editing (decision log 2026-12-26). Rejecting whole acquisitions applies to every analysis.
+- `SpontaneousSpikeAcquisition`: `add_spike(index)` (snaps to the trough nearest the click, no threshold screening), `remove_spike(event_id)`. An edit changes `spike_index`, then waveforms and features are re-extracted for all spikes. Needs `find_spikes` split into detection and waveform extraction; decide how to treat a spike too close to the trace edge for a full waveform window.
+- `ExpManager`: reject/restore an acquisition (features skip rejected ones; nothing is deleted), look up an acquisition by number, `clear()`.
+- Analysis progress per acquisition (`callback_func` exists but `analyze()` never calls it) and a way to cancel between acquisitions.
+- Editing marks an epoch's tables stale; `features()` recomputes only stale epochs.
+- Expose what the GUI needs to change settings and re-analyze a single acquisition or epoch, since that is how current-clamp results are corrected.
+- Tests: each edit against the synthetic generators; edit → `features()` reflects it; reject → restore gives identical tables; cancel leaves the manager usable.
+**Done when:** offline suite green, coverage floor held or raised; `ruff check`, `ruff format --check`, `ty check` exit 0.
+
 ### C9 — Port GIN network tests to new classes (optional)
 - Port the old GIN-corpus tests (msn_current_clamp, msn_mepsc, msn_olfp, msn_oepsc, paired_pulse) to the new analysis classes under the existing `network` marker; run as the scheduled CI job from C7.
 **Done when:** `uv run pytest -m network` green for ported tests (network access required).
@@ -214,11 +249,83 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ### C9a — GUI extraction → `clampsuitegui`
 **Goal:** core v0.1.0 ships GUI-free; all three frozen zones leave the repo (per 2026-12-01 decision).
 - Create the new repo/package `clampsuitegui` (fresh history; README notes it was extracted from ClampSuite): moves `clampsuite/gui/**` → `clampsuitegui/gui/**`, plus `clampsuite/acq/**`, `clampsuite/final_analysis/**`, `clampsuite/__main__.py`, `clampsuite/resources.py`, `icons/`, `resources.qrc` (re-generate `resources.py` there). Own entry point `clampsuitegui = clampsuitegui.__main__:main`; deps `clampsuite>=0.1.0,<0.2`, PySide6, pyqtgraph (+ core deps arrive transitively); version starts at `0.1.0` in lockstep with core. Its own minimal CI: ruff + an import smoke test with `QT_QPA_PLATFORM=offscreen`.
+- **Amended 2026-12-26 (proposed):** move the code as is, with only import paths changed (`from ...manager` → `from clampsuite.manager`). It cannot load data today and is not repaired here. Create the repo beside this one (`../clampsuitegui`); during development it uses core through `[tool.uv.sources] clampsuite = { path = "../ClampSuite", editable = true }`, with the PyPI pin restored at G6. CI must check out both repos until 0.1.0 is on PyPI. Creating the GitHub remote is the owner's step.
+- `functions/startup.py` (`check_dir`, `startup_function`) is used only by the GUI and `__main__.py`: move it as well. `pyyaml` stays in core (`json_loader.py`). `xlsxwriter`/`openpyxl` have no direct import left in core after the move: check pandas usage before dropping either.
+- The G1–G6 specs below move to a PLAN.md in the new repo, along with the frozen-zone history that concerns the GUI. That repo **is** tested; the "GUI is never tested" row covers only the old code.
+- Verify the new repo has a complete, importable copy before deleting anything here.
 - Core `pyproject.toml`: drop `PySide6` + `pyqtgraph` from `dependencies`; delete `[project.gui-scripts]`; `uv lock`.
 - Core config cleanup: remove `clampsuite/gui/**`, `clampsuite/__main__.py`, `clampsuite/resources.py`, `clampsuite/acq/**`, `clampsuite/final_analysis/**` from `[tool.ruff] extend-exclude`, `[tool.ty.src] exclude`, and `[tool.coverage.run] omit` (keep the `script_example` exclusions until C10 rewrites them).
 - Delete the moved files from this repo. Verify `uv run python -c "import clampsuite"`, the full offline suite, ruff, and ty are still green — the gates now cover MORE code (former frozen zones are gone, not excluded), so a red gate means real fallout, which must be fixed.
 - The C0–C8j test suite is untouched: no chunk ever imported the frozen zones.
 **Done when:** offline suite green; `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check` exit 0; `uv run python -c "import clampsuite"` ok; the `clampsuitegui` package imports with `QT_QPA_PLATFORM=offscreen` in its own venv.
+
+### GUI rebuild — G1–G6 (proposed 2026-12-26; specs move to the `clampsuitegui` repo at C9a)
+
+**Why the old GUI lags** (`gui/gui_widgets/mini/analysis.py::acqSpinbox`):
+1. The main trace draws a transparent, clickable `symbol="o"` on every sample (100 000 invisible symbols for 10 s at 10 kHz) so that a sample can be clicked.
+2. No downsampling or clipping: Qt receives the whole trace whatever the zoom.
+3. Dragging the region also redraws the full-trace overview every frame.
+4. Two separate graphics items per event (detail + overview), each with a 3 px pen; antialiasing is on globally.
+
+**Measurements** (2026-12-26, owner's machine, Iris 6100, pyqtgraph 0.14.0, PySide6 6.10.1; synthetic traces at 10 kHz, 5 events/s; hidden windows, so no compositor/vsync cost). Median ms per frame while dragging a 400 ms region over detail + overview:
+
+| Trace | Renderer | First draw, old | First draw, prototype | Drag, old | Drag, prototype |
+|---|---|---|---|---|---|
+| 10 s | raster | 1483 | 54 | 55.6 | 10.6 |
+| 10 s | OpenGL | 1424 | 59 | 66.9 | 15.6 |
+| 60 s | raster | 9240 | 129 | 328.7 | 11.7 |
+| 60 s | OpenGL | 9028 | 129 | 412.9 | 13.9 |
+
+`useOpenGL=True` did not help on this machine, so raster is the default and OpenGL a setting.
+
+**Updating items versus recreating them** (owner recalled updating being slower in the current-clamp tab). Not reproduced: a replica of that tab (2 plots, 10 items, 20 000-sample sweeps, raster) gives, as median ms to update + paint:
+
+| | Invisible points on | Invisible points off |
+|---|---|---|
+| Recreate items | 135 + 68 | 29 + 24 |
+| Reuse with `setData` | 39 + 66 | 5 + 34 |
+
+The invisible points dominate either way, which would hide most of the gain from reuse. Rule for the rebuild: no invisible points, and reuse items. If reuse is ever slower on real data, profile it before switching back.
+
+**State of the old screens:** only the settings forms are worth carrying over (`generate_form.py`), and they need fixes (G2). The acquisition and final-analysis screens are reference for layout, shortcuts and workflow only; they target the removed API.
+
+#### G1 — `TraceView` plotting component
+- `TraceItem`: min/max pyramid built once per trace; hands Qt about 2 points per pixel, for the visible range only. Unlike the prototype it must keep the tail samples that do not fill a bin, and handle NaN.
+- Events, peaks and baselines: one item per kind for the whole trace, plus one highlight item for the selection. Selecting an event updates only the highlight.
+- **Creating missed events** (the reason for the old invisible points) must keep working without them: convert the mouse x to a sample index (`round(x_ms * fs / 1000)`), which found the right sample in 2000 of 2000 simulated clicks in ~1 µs each. One marker follows the cursor along the trace to show which sample a click selects. The same lookup serves "set as peak" and "set as baseline".
+- Clicking an event: nearest event by `np.searchsorted`, within a pixel tolerance.
+- Overview: trace cached as a pixmap; only the region moves. Switching acquisitions reuses items through `setData` instead of `clear()` + rebuild.
+- Antialiasing off for traces, on for the single-event view.
+- Redraw at most once per screen frame: several range changes in one frame collapse into the last one.
+- Optional timing readout (decimate / draw), so a slow recording can be reported with numbers.
+- Benchmark script with the scenarios above. **Budget on the owner's machine:** region drag ≤ 16 ms median at 10 s and 60 s; first draw ≤ 100 ms (10 s) and ≤ 200 ms (60 s).
+- CI tests check behavior, not time: number of points handed to Qt, extremes preserved at every zoom, click → correct sample/event.
+**Done when:** budget met with real recordings on screen, and the owner confirms it feels smooth. If missed: benchmark another Python renderer (vispy, fastplotlib) on the same scenarios or a small compiled helper before reconsidering the framework.
+
+#### G2 — Session model, workers, load/setup screen
+- `Session` (QObject) **holds** an `ExpManager` rather than subclassing it, and emits signals (loaded, analyzed, event changed, acquisition rejected). Views never reach into analysis internals.
+- Load and analyze run in a worker thread with progress and cancel. Measure UI stalls during analysis; if the GIL causes visible ones, move analysis to a process.
+- Carry over the settings forms (`DataclassForm`), palettes, drag-and-drop and flow layout. Form fixes needed (checked 2026-12-26): fields start at 0 instead of the config defaults; `X | None` fields cannot express `None`; `MiniSettingsWidget` builds the **current clamp** form instead of the PSC one; `FilterSettingsWidget` has no `getAnalysisSettings`; loading saved settings is stubbed out.
+- Test: every registered config round-trips through its form, defaults included.
+**Done when:** a committed ABF fixture loads and analyzes through the UI in an offscreen test, and cancel works.
+
+#### G3 — PSC curation view
+- Overview + detail + single-event view on `TraceView`; add/delete event, set peak/baseline, reject/restore acquisition through C8l; the old shortcuts; undo.
+- Opens legacy JSON with its curated events (C8i/C8k).
+**Done when:** offscreen tests drive every edit and check the result in `features()`; selecting the next event ≤ 16 ms; the owner curates a real recording with it.
+
+#### G4 — Current clamp, spontaneous spikes, chirp views
+- Same components. Current clamp is view-only: correct results by changing settings and re-analyzing. Evoked PSC and LFP wait for their core analysis classes, which are stubs today; their old screens stay out until then.
+**Done when:** each analysis runs load → analyze → view → `features()` in an offscreen test.
+
+#### G5 — Results, export, preferences, cleanup
+- Tables through a `QAbstractTableModel` over the DataFrames (not a filled `TableWidget`); summary plots; Excel export; preferences. Saving a session waits for C12.
+- Delete the old `gui/`, `acq/` and `final_analysis/` code.
+**Done when:** no old code is left and the gates are green without exclusions.
+
+#### G6 — Packaging and release
+- Pin `clampsuite>=0.1.0,<0.2` from PyPI, `clampsuitegui` entry point, README and screenshots. Startup time (import cost) measured and lazy imports added where they pay off. Standalone executables are an open owner decision.
+**Done when:** installs into a clean venv from the built wheel and starts on Linux and Windows.
 
 ### C10 — Release hygiene
 - Author `CHANGELOG.md` 0.1.0 incl. **Breaking changes** (ExpManager API, filters→Preprocessors, acq classes→analysis classes, GUI → separate `clampsuitegui` package; `python -m clampsuite` gone); fold the never-released 0.0.5 section into 0.1.0. Sync version strings to `0.1.0` everywhere (BUG-10 resolution) — this is the first release after published 0.0.4 (2024-03).
@@ -338,10 +445,18 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 | BUG-50 | `loader/json_loader.py`, `functions/load_functions.py`, `loader/scanimage_loader.py` | (a) `JSONLoader.load_files` returned raw dicts keyed by acquisition, so `ExpManager` could not hand loaded JSON to any analysis (the C6 `incompatible-method-override` ignore); (b) `NumpyDecoder.default` was dead (decoders have no `default`; its fallback raised AttributeError if reached) and the decoder/legacy loader existed twice; (c) the JSON *encoder* existed twice in core with no core caller; (d) `ScanImageLoader` built RC indices with `int(fs/1000)` samples per ms, wrong at sample rates that are not a whole kHz (e.g. 2.5 kHz → 2); identical at whole-kHz rates (network pins unchanged), the non-integer case is unpinned (no such recording) | C8i |
 
 | BUG-51 | `output/write_to_atf.py` | (a) `_atf_header` took the column count from the array that already holds the time column and added 1, so every file declared one column more than it had (time + 1 signal → `0\t3` and three `""` titles over two data columns; also 5 stray spaces after the count); (b) values were written with `%.5e` (6 significant digits), so time stamps repeated past 10 s at 20 kHz (100 000 duplicate stamps in a 20 s file) and past 100 s at 10 kHz. Both fixed per owner; data values round-tripped within ~5e-5 on ±100 pA before the fix | C8j |
+| BUG-52 | `functions/curve_fit/decay_fit.py::estimate_decay` | **Open** (found 2026-12-26). `PostSynapticAcquisition.analyze()` with default settings raises `IndexError` on the committed fixture AD0_343 (a rejected recording): when the first sample is already within 25 % of itself, i.e. zero after baseline subtraction (peak and baseline at the same value), `decay_y` is empty. One bad event aborts the whole acquisition. `climb` and `template_match` do not hit it on this file. Expected: NaN tau, event left to screening | C8k-0 |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-26 — PLAN amendment: GUI extraction and rebuild planned (no chunk executed)
+
+- Owner asked to start the GUI extraction now and whether a Python GUI can be fast. Added C8l and G1–G6, amended C9a, three PROPOSED decision-log rows. No code touched.
+- Found: the old GUI opens but cannot load a file, and the event-editing calls it used (`create_new_event`, `del_postsynaptic_event`, `set_amplitude`, `set_baseline`) have no replacement in the new core classes → C8l.
+- Order: **C8k-0 (BUG-52) first**, then C9a → G1 → C8k → C8l → G2 → G3, with C10 possible any time after C8l.
+- Owner approved: C8l (PSC editing, add/remove for spontaneous spikes), core released before the GUI, PySide6/pyqtgraph if the G1 budget is met. Still proposed: how C9a/G1–G6 are split.
 
 ### 2026-12-19 — Out-of-band: `write_atf` API follow-ups (C8j) ✅ (committed 75069aa, 38e036a)
 
