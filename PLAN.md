@@ -80,6 +80,7 @@
 | 2026-12-26 | v0.1.0 of core ships without waiting for the GUI, which becomes its own package (**owner confirmed**). **PROPOSED:** C9a moves the old GUI as is, then the new repo rebuilds it view by view (G1–G6) instead of repairing it | The old GUI opens but cannot load a file: `QExpManager` never initializes `ExpManager`, and 16 of the 21 manager attributes it uses no longer exist. Nothing that works is lost by releasing core first |
 | 2026-12-26 | Hand curation of **PSC events** lives in core (chunk C8l), not in the GUI, and lands before the v0.1.0 tag (**owner approved**) | Scripts, the GUI and C12 all need the same edits. The GUI pins `clampsuite>=0.1,<0.2`, so the API it depends on should be in 0.1.0 |
 | 2026-12-26 | No manual event editing for **current clamp**: no hand-set thresholds, no hand-added spikes (owner) | Threshold methods are more deterministic than hand edits (the owner rates the piecewise method best so far), and detection settings plus the much better SNR than PSCs make missed spikes rare. To change a result, change the settings and re-analyze |
+| 2026-12-26 | The default spike `threshold_method` is `"piecewise"` (was `"third_derivative"`) | Owner: best method tested so far. On the three committed ABF files (653 spikes) both ran without errors; later spikes' threshold SD was lower with piecewise in every file (3.2 vs 4.5, 3.7 vs 6.2, 1.5 vs 4.6 mV) and it avoided a threshold placed 39.5 ms before its peak. Default results change: medians move 0.1–4.1 mV more negative. This measures consistency, not accuracy (no hand-marked thresholds to compare with) |
 
 ## 4. Command reference
 
@@ -450,6 +451,11 @@ The invisible points dominate either way, which would hide most of the gain from
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-26 — Out-of-band: `piecewise` is the default spike threshold ✅
+
+- Changed the default in `CurrentClampAcquisitionConfig` and `types.py::CurrentClamp` (decision-log row). Goes in the C10 CHANGELOG as a behavior change.
+- Tests: the BUG-39 doublet test is pinned to `third_derivative`, whose early threshold is what exercises the trough floor; a new test checks that the default lands after the trough. Offline 550 → **551 passed**; coverage 93.47 %. `ruff check`, `ruff format --check`, `ty check` ✅.
 
 ### 2026-12-26 — PLAN amendment: GUI extraction and rebuild planned (no chunk executed)
 

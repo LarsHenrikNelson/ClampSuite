@@ -99,7 +99,7 @@ def test_config_defaults_and_registry():
     config = CurrentClampAcquisitionConfig()
     assert config.analysis_key() == "current_clamp"
     assert config.min_spike_voltage == 0
-    assert config.threshold_method == "third_derivative"
+    assert config.threshold_method == "piecewise"
     assert config.min_spikes == 1
     assert config.velocity_threshold == 0.0
     assert config.fit_sag_decay == 0
@@ -1129,7 +1129,11 @@ def test_doublet_first_spike_keeps_its_ahp_trough():
     # Spike 1 fires 60 samples (6 ms) after spike 0: the inter-spike minimum
     # (the AHP trough at spike0+30) sits only 30 samples before spike 1's
     # peak, so BUG-37's 50-sample min-window pull-back reaches past it.
-    acq = analyze_acq(150.0, spike_trace(150.0, [1500, 1560]))
+    acq = analyze_acq(
+        150.0,
+        spike_trace(150.0, [1500, 1560]),
+        threshold_method="third_derivative",
+    )
     s0, s1 = acq._spikes
     assert s0["peak_index"] == 1500
     assert s1["peak_index"] == 1560
@@ -1152,6 +1156,16 @@ def test_doublet_first_spike_keeps_its_ahp_trough():
             <= spike["max_velocity_index"]
             <= spike["peak_index"]
         )
+
+
+def test_doublet_default_threshold_lands_after_the_trough():
+    """The default (piecewise) threshold of a doublet's second spike sits on
+    its upstroke, past the AHP trough, so the first window needs no floor."""
+    acq = analyze_acq(150.0, spike_trace(150.0, [1500, 1560]))
+    s0, s1 = acq._spikes
+    assert s0["ahp_index"] == 1530
+    assert 1530 < s1["threshold_index"] < s1["peak_index"]
+    assert s0["end_index"] == s1["threshold_index"]
 
 
 def test_five_ms_doublet_ahp_is_not_the_spike_peak():

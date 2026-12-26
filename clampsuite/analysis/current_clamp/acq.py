@@ -68,7 +68,7 @@ class CurrentClampAcquisitionConfig(BaseAcquisitionConfig):
         return "current_clamp"
 
     min_spike_voltage: float = 0
-    threshold_method: ThresholdType = "third_derivative"
+    threshold_method: ThresholdType = "piecewise"
     min_spikes: int = 1
     velocity_threshold: float = 0.0
     fit_sag_decay: Literal[0, 1, 2] = 0
@@ -130,7 +130,7 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
         Args:
             config: Analysis configuration. Default parameters for the config if passed
                 as ``None`` are min_spike_voltage=0,
-                threshold_method="third_derivative", min_spikes=1,
+                threshold_method="piecewise", min_spikes=1,
                 velocity_threshold=0.0, fit_sag_decay=0, fit_mem_tau=0,
                 fraction_window=(0.5,1.0).
         """
