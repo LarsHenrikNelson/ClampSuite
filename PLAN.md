@@ -447,10 +447,17 @@ The invisible points dominate either way, which would hide most of the gain from
 
 | BUG-51 | `output/write_to_atf.py` | (a) `_atf_header` took the column count from the array that already holds the time column and added 1, so every file declared one column more than it had (time + 1 signal → `0\t3` and three `""` titles over two data columns; also 5 stray spaces after the count); (b) values were written with `%.5e` (6 significant digits), so time stamps repeated past 10 s at 20 kHz (100 000 duplicate stamps in a 20 s file) and past 100 s at 10 kHz. Both fixed per owner; data values round-tripped within ~5e-5 on ±100 pA before the fix | C8j |
 | BUG-52 | `functions/curve_fit/decay_fit.py::estimate_decay` | **Open** (found 2026-12-26). `PostSynapticAcquisition.analyze()` with default settings raises `IndexError` on the committed fixture AD0_343 (a rejected recording): when the first sample is already within 25 % of itself, i.e. zero after baseline subtraction (peak and baseline at the same value), `decay_y` is empty. One bad event aborts the whole acquisition. `climb` and `template_match` do not hit it on this file. Expected: NaN tau, event left to screening | C8k-0 |
+| BUG-53 | `functions/current_clamp/spike_threshold.py::piecewise_threshold` | **Fixed 2026-12-26.** The crossing of the two fitted lines was not limited to the window, so similar slopes could return an index before the window or past the dV/dt peak (91 of 20 000 random stress traces, worst 538 samples early; none on 723 synthetic noisy spikes). Such a crossing now falls back to the last sample below 10 % of the peak dV/dt | out-of-band |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-26 — Out-of-band: BUG-53 piecewise crossing point + noise test ✅
+
+- Fixed BUG-53. Tests: two out-of-window crossings (fail on the old code), and the default threshold within 0.2 ms of a known onset with 0.5 mV white noise at 10/20/50 kHz. Threshold summaries on the three committed ABF files are unchanged.
+- Noise probe (synthetic onset, 80 trials per level, white noise 0.1–1 mV SD, 10/20/50 kHz): piecewise median error ≤ 0.1 ms everywhere. At 1 mV and 50 kHz, `third_derivative`, `method_ii`, `allen_institute` and `percentage` were off by 4–10 ms. Only the default is pinned by a test. White noise is harsher at high rates than low-pass-filtered recordings.
+- Offline 551 → **556 passed**; coverage 93.48 %. `ruff check`, `ruff format --check`, `ty check` ✅.
 
 ### 2026-12-26 — Out-of-band: `piecewise` is the default spike threshold ✅
 
