@@ -48,7 +48,7 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     sensitivity: int | float = 4
     amp_threshold: int | float = 4
     mini_spacing: int | float = 2
-    min_rise_time: int | float = 0.5
+    min_rise_time: int | float = 0.3
     max_rise_time: int | float = 4
     min_decay_time: int | float = 0.5
     event_length: int | float = 30

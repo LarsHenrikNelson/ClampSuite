@@ -183,6 +183,24 @@ def test_fast_events_are_kept_unless_decay_rise_is_on():
     assert len(analyzed(trace, decay_rise=True)._events) < len(ONSETS)
 
 
+@pytest.mark.parametrize("low_pass", [600, 1000, 2000])
+def test_fast_rising_events_are_kept_at_any_low_pass(low_pass):
+    """A 0.3 ms rise tau survives the default ``min_rise_time`` whatever the
+    cutoff; at 2 kHz the old 0.5 ms default rejected nearly all of them."""
+    trace = np.random.default_rng(0).normal(0, 1.0, N)
+    kernel = create_template(
+        amplitude=-EVENT_AMP, rise_tau=0.3, decay_tau=1.2, spacer=0, length=40
+    )
+    for onset in ONSETS:
+        trace[onset : onset + kernel.size] += kernel
+    fir = FIRFilter(order=351, high_pass=None, low_pass=low_pass, low_width=100)
+
+    assert_one_peak_per_onset(analyzed(fir(trace, FS)))
+    if low_pass == 2000:
+        old_default = analyzed(fir(trace, FS), min_rise_time=0.5)
+        assert len(old_default._events) < len(ONSETS)
+
+
 @pytest.mark.parametrize("method", METHODS)
 def test_outward_events_detected_with_invert(method):
     """Regression for the outward-current fix (95ac9a0)."""
