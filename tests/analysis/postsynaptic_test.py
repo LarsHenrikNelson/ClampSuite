@@ -36,6 +36,7 @@ from clampsuite.analysis.registry import AnalysisRegistry
 from clampsuite.functions.template_psc import TemplateParams, create_template
 from clampsuite.loader import JSONLoader
 from clampsuite.loader.acquisition_data import AcquisitionData
+from clampsuite.preprocess.filter import FIRFilter
 
 FS = 10000.0
 S_R_C = FS / 1000
@@ -164,6 +165,22 @@ def test_inward_events_detected(method):
     for event in acq._events:
         assert acq.acq_data.acquisition[event["peak_index"]] < -10
         assert event["baseline_index"] < event["peak_index"]
+
+
+def test_fast_events_are_kept_unless_decay_rise_is_on():
+    """Low-pass filtered PV-like events (0.8 ms decay) decay about as fast as
+    they rise; the default keeps them, ``decay_rise=True`` rejects them."""
+    trace = np.random.default_rng(0).normal(0, 0.5, N)
+    kernel = create_template(
+        amplitude=-EVENT_AMP, rise_tau=0.5, decay_tau=0.8, spacer=0, length=40
+    )
+    for onset in ONSETS:
+        trace[onset : onset + kernel.size] += kernel
+    low_pass = FIRFilter(order=351, high_pass=None, low_pass=600, low_width=100)
+    trace = low_pass(trace, FS)
+
+    assert_one_peak_per_onset(analyzed(trace))
+    assert len(analyzed(trace, decay_rise=True)._events) < len(ONSETS)
 
 
 @pytest.mark.parametrize("method", METHODS)

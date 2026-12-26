@@ -82,6 +82,7 @@
 | 2026-12-26 | No manual event editing for **current clamp**: no hand-set thresholds, no hand-added spikes (owner) | Threshold methods are more deterministic than hand edits (the owner rates the piecewise method best so far), and detection settings plus the much better SNR than PSCs make missed spikes rare. To change a result, change the settings and re-analyze |
 | 2026-12-26 | The default spike `threshold_method` is `"piecewise"` (was `"third_derivative"`) | Owner: best method tested so far. On the three committed ABF files (653 spikes) both ran without errors; later spikes' threshold SD was lower with piecewise in every file (3.2 vs 4.5, 3.7 vs 6.2, 1.5 vs 4.6 mV) and it avoided a threshold placed 39.5 ms before its peak. Default results change: medians move 0.1–4.1 mV more negative. This measures consistency, not accuracy (no hand-marked thresholds to compare with) |
 | 2026-12-26 | PSC defaults: `baseline_method="climb"` (was `"slope_walk"`); the peak finder measures heights from the highest pre-peak point and takes the event direction only from `invert` | Owner approved. Measurements must not depend on the holding current; low-pass filtering stays the user's preprocessing choice. Consequence: an outward event analyzed with `invert=False` is no longer picked up by accident. **Open (owner):** default `min_rise_time` (0.5 ms) was tuned to `slope_walk`'s early baseline (see session log) |
+| 2026-12-26 | PSC `decay_rise` is off by default (was on) | Owner: it is turned off for PV neurons, whose events are very fast, and is mainly useful for cells with slow events and membrane noise (pyramidal, MSN). A missed event is harder to notice than an extra one. Trade-off on AD0_343/344 (filtered): 19 → 33 and 18 → 32 events; of the 15 hand-kept events in 344, 11 → 13 are found |
 
 ## 4. Command reference
 
@@ -454,6 +455,11 @@ The invisible points dominate either way, which would hide most of the gain from
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-26 — Out-of-band: `decay_rise` off by default ✅
+
+- Default changed in `PostSynapticAcquisitionConfig` and documented there (decision-log row). Goes in the C10 CHANGELOG. New test: filtered PV-like events are kept by default and rejected with `decay_rise=True`. Offline 568 → **569 passed**; coverage 93.48 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+- **Open (owner): `min_rise_time` = 0.5 ms with `climb` depends on the low-pass cutoff.** Synthetic PV-like events (rise tau 0.3, decay 1.2 ms, 98 events) found at 0.5 / 0.3 ms: 600 Hz 98 / 98, 1 kHz 98 / 98, 2 kHz **5** / 98, unfiltered 13 / 50. The BUG-54 entry's "no effect on filtered traces" holds for 600 Hz only.
 
 ### 2026-12-26 — Out-of-band: BUG-54 peak finder + `climb` default ✅
 

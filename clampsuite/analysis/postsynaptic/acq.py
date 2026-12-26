@@ -33,6 +33,11 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     walks back up the rise to the pre-event top and returns the knee where the
     drop begins; independent of the holding current) or ``"slope_walk"`` (the
     original algorithm; its result depends on the holding current).
+
+    ``decay_rise`` rejects events whose estimated decay is not longer than their
+    rise. Turn it on for cells with slow events and membrane noise (pyramidal
+    neurons, MSNs); leave it off for cells with very fast events (PV neurons),
+    where it rejects real ones.
     """
 
     @staticmethod
@@ -47,7 +52,7 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     max_rise_time: int | float = 4
     min_decay_time: int | float = 0.5
     event_length: int | float = 30
-    decay_rise: bool = True
+    decay_rise: bool = False
     invert: bool = False
     method: EventMethods = "weiner"
     curve_fit_decay: Literal[0, 1, 2] = 0
