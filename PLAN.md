@@ -117,7 +117,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8h | Tests: analysis/spontaneous_spikes | C2–C4 | ✅ 2026-12-17 |
 | C8i | Legacy JSON import (read-only) + tests; scanimage audit | C4 | ✅ 2026-12-19 |
 | C8j | Tests: output/write_to_atf | — | ✅ 2026-12-19 |
-| C8k-0 | **NEXT:** fix BUG-52 (PSC analysis crash on AD0_343) | C8g | ☐ |
+| C8k-0 | Fix BUG-52 (PSC analysis crash on AD0_343) | C8g | ✅ 2026-12-26 |
 | C9a | GUI extraction → `clampsuitegui` | C6 | ☐ |
 | C8k | PSC analysis at given event positions (curated events) | C8k-0, C8i | ☐ |
 | C8l | Curation API in core: edit PSC events, add/remove spontaneous spikes, reject acquisitions, progress/cancel | C8k | ☐ |
@@ -446,12 +446,19 @@ The invisible points dominate either way, which would hide most of the gain from
 | BUG-50 | `loader/json_loader.py`, `functions/load_functions.py`, `loader/scanimage_loader.py` | (a) `JSONLoader.load_files` returned raw dicts keyed by acquisition, so `ExpManager` could not hand loaded JSON to any analysis (the C6 `incompatible-method-override` ignore); (b) `NumpyDecoder.default` was dead (decoders have no `default`; its fallback raised AttributeError if reached) and the decoder/legacy loader existed twice; (c) the JSON *encoder* existed twice in core with no core caller; (d) `ScanImageLoader` built RC indices with `int(fs/1000)` samples per ms, wrong at sample rates that are not a whole kHz (e.g. 2.5 kHz → 2); identical at whole-kHz rates (network pins unchanged), the non-integer case is unpinned (no such recording) | C8i |
 
 | BUG-51 | `output/write_to_atf.py` | (a) `_atf_header` took the column count from the array that already holds the time column and added 1, so every file declared one column more than it had (time + 1 signal → `0\t3` and three `""` titles over two data columns; also 5 stray spaces after the count); (b) values were written with `%.5e` (6 significant digits), so time stamps repeated past 10 s at 20 kHz (100 000 duplicate stamps in a 20 s file) and past 100 s at 10 kHz. Both fixed per owner; data values round-tripped within ~5e-5 on ±100 pA before the fix | C8j |
-| BUG-52 | `functions/curve_fit/decay_fit.py::estimate_decay` | **Open** (found 2026-12-26). `PostSynapticAcquisition.analyze()` with default settings raises `IndexError` on the committed fixture AD0_343 (a rejected recording): when the first sample is already within 25 % of itself, i.e. zero after baseline subtraction (peak and baseline at the same value), `decay_y` is empty. One bad event aborts the whole acquisition. `climb` and `template_match` do not hit it on this file. Expected: NaN tau, event left to screening | C8k-0 |
+| BUG-52 | `functions/curve_fit/decay_fit.py::estimate_decay` | **Fixed 2026-12-26.** `PostSynapticAcquisition.analyze()` with default settings raises `IndexError` on the committed fixture AD0_343 (a rejected recording): when the first sample is already within 25 % of itself, i.e. zero after baseline subtraction (peak and baseline at the same value), `decay_y` is empty. One bad event aborts the whole acquisition. `climb` and `template_match` do not hit it on this file. Now returns NaN and the event is rejected by the amplitude criterion | C8k-0 |
 | BUG-53 | `functions/current_clamp/spike_threshold.py::piecewise_threshold` | **Fixed 2026-12-26.** The crossing of the two fitted lines was not limited to the window, so similar slopes could return an index before the window or past the dV/dt peak (91 of 20 000 random stress traces, worst 538 samples early; none on 723 synthetic noisy spikes). Such a crossing now falls back to the last sample below 10 % of the peak dV/dt | out-of-band |
+| BUG-54 | PSC event measurement on traces with a holding offset (`event_peak.py`, `event_baseline.py::find_baseline`; detection not checked) | **Open.** The number of accepted events depends on the holding current. Shifting the same recording so its median is 0 / as recorded (−24.5 pA) / −100 / −300 pA gives, with default settings: AD0_343 12 / 9 / 2 / 2 events, AD0_344 11 / 9 / 3 / 3. `climb` drops too (11 / 14 / 5 / 5 and 10 / 11 / 5 / 4), so the baseline finder is not the only cause. Known zero-referenced steps: the 35 % threshold in `find_baseline`, and the sign/0.85 checks in `event_peak.py`. Workaround: remove the baseline with a preprocessor first | unassigned; owner to place (suggest before C8k, which re-measures events with the same code) |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-26 — C8k-0 ✅
+
+- BUG-52 fixed: `estimate_decay` returns NaN for a zero-amplitude event. Callers needed no change: `est_tau` and `curve_fit_decay` accept NaN, and `check_event` rejects the event on amplitude. AD0_343 now analyzes (9 events with `slope_walk`, 14 with `climb`).
+- Origin: a noise dip was taken as the peak and `slope_walk` put the baseline at the window start, which had exactly the same value. Checking why led to **BUG-54** (event count depends on holding current), logged and not fixed here.
+- Tests: zero-amplitude unit cases; AD0_343 with both baseline methods, with and without a decay fit. Offline 556 → **563 passed**; coverage 93.51 %. `ruff check`, `ruff format --check`, `ty check` ✅.
 
 ### 2026-12-26 — Out-of-band: BUG-53 piecewise crossing point + noise test ✅
 
@@ -468,7 +475,7 @@ The invisible points dominate either way, which would hide most of the gain from
 
 - Owner asked to start the GUI extraction now and whether a Python GUI can be fast. Added C8l and G1–G6, amended C9a, three PROPOSED decision-log rows. No code touched.
 - Found: the old GUI opens but cannot load a file, and the event-editing calls it used (`create_new_event`, `del_postsynaptic_event`, `set_amplitude`, `set_baseline`) have no replacement in the new core classes → C8l.
-- Order: **C8k-0 (BUG-52) first**, then C9a → G1 → C8k → C8l → G2 → G3, with C10 possible any time after C8l.
+- Order: C8k-0 (BUG-52, done), then C9a → G1 → C8k → C8l → G2 → G3, with C10 possible any time after C8l.
 - Owner approved: C8l (PSC editing, add/remove for spontaneous spikes), core released before the GUI, PySide6/pyqtgraph if the G1 budget is met. Still proposed: how C9a/G1–G6 are split.
 
 ### 2026-12-19 — Out-of-band: `write_atf` API follow-ups (C8j) ✅ (committed 75069aa, 38e036a)

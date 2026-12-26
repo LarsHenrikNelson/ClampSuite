@@ -20,6 +20,7 @@ Regressions pinned here:
 """
 
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -32,7 +33,9 @@ from clampsuite.analysis.postsynaptic.acq import (
 )
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig, PostSynapticEpoch
 from clampsuite.analysis.registry import AnalysisRegistry
+from clampsuite.functions.mspsc import create_events
 from clampsuite.functions.template_psc import TemplateParams, create_template
+from clampsuite.loader import JSONLoader
 from clampsuite.loader.acquisition_data import AcquisitionData
 
 FS = 10000.0
@@ -436,3 +439,43 @@ def test_analyze_without_config_uses_defaults():
 
     assert acq._config == PostSynapticAcquisitionConfig()
     assert_one_peak_per_onset(acq)
+
+
+# ---------------------------------------------------------------------------
+# BUG-52: one unmeasurable candidate must not abort the acquisition
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("curve_fit_decay", [0, 1])
+@pytest.mark.parametrize("baseline_method", ["slope_walk", "climb"])
+def test_zero_amplitude_candidate_is_screened_out(
+    monkeypatch, baseline_method, curve_fit_decay
+):
+    """In AD0_343 (noisy, rejected by the owner) ``slope_walk`` puts one noise
+    candidate's baseline at the value of its peak. The candidate has no decay
+    and is screened out; the other events are still measured."""
+    path = Path(__file__).parents[1] / "data/json/2024_03_20_8"
+    epochs = JSONLoader(callback_func=lambda _: None).load_files(
+        [path / "2024_03_20_8_AD0_343.json"]
+    )
+    candidates = []
+    check_event = create_events.check_event
+
+    def spy(event, *args):
+        accepted = check_event(event, *args)
+        candidates.append((event, accepted))
+        return accepted
+
+    monkeypatch.setattr(create_events, "check_event", spy)
+    acq = PostSynapticAcquisition(acq_data=epochs[8][343])
+    config = PostSynapticAcquisitionConfig(
+        baseline_method=baseline_method, curve_fit_decay=curve_fit_decay
+    )
+
+    acq.analyze(config)
+
+    flat = [accepted for event, accepted in candidates if event.amplitude() == 0]
+    assert flat == ([False] if baseline_method == "slope_walk" else [])
+    _, event_data = acq.data()
+    assert len(event_data["amplitude_pa"]) > 0
+    assert (event_data["amplitude_pa"] > config.amp_threshold).all()

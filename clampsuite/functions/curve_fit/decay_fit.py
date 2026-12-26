@@ -98,16 +98,19 @@ def estimate_decay(
     -------
     tuple[float, float]
         Estimated y value which tau occurs as, the estimated index at which y occurs at.
+        Both are NaN when the event never returns to 25% of its amplitude or has
+        zero amplitude.
     """
     if np.abs(event_array.max()) > np.abs(event_array.min()):
         event_array = event_array * -1
     return_to_baseline = np.where(
         np.abs(event_array) <= (np.abs(event_array[0]) * 0.25)
     )[0]
+    # An event that starts at zero has no amplitude, so no decay to estimate.
     # A non-empty `return_to_baseline` implies a non-empty event array, so
     # there is no separate empty-array branch here (empty arrays raise on
     # the `.max()` reduction above).
-    if return_to_baseline.size == 0:
+    if return_to_baseline.size == 0 or event_array[0] == 0:
         est_tau_index = np.nan
         est_tau_y = np.nan
     else:
