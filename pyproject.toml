@@ -13,13 +13,9 @@ dependencies = [
     "KDEpy",
     "neo",
     "numpy>=1.23.3,<2.4",
-    "openpyxl>=3.0.10",
     "pandas>=1.4.4",
-    "PySide6>=6.0",
-    "pyqtgraph>=0.13.1",
     "pyyaml>=6.0",
     "scipy>=1.9.1",
-    "xlsxwriter>=3.0.3",
 ]
 requires-python = ">=3.11"
 license = {file = "LICENSE"}
@@ -36,9 +32,6 @@ data = [
 Homepage = "https://github.com/LarsHenrikNelson/ClampSuite"
 Documentation = "https://clampsuite.readthedocs.io/"
 
-[project.gui-scripts]
-clampsuite = "clampsuite.__main__:main"
-
 [tool.setuptools.dynamic]
 version = {attr = "clampsuite.__version__"}
 
@@ -47,13 +40,6 @@ find = {}
 
 [tool.ty.src]
 exclude = [
-    # Frozen zones (see PLAN.md §2) — never type-checked. `__main__.py` is in the
-    # frozen table too even though the C6 spec text omits it (C5 lesson).
-    "clampsuite/gui/**",
-    "clampsuite/__main__.py",
-    "clampsuite/resources.py",
-    "clampsuite/acq/**",
-    "clampsuite/final_analysis/**",
     # Demo scripts still showing the pre-registry ExpManager API (BUG-12);
     # rewritten to the Registry API and re-included at C10. matplotlib is only
     # a `plotting` extra, so its import cannot resolve in the dev env anyway.
@@ -63,6 +49,7 @@ exclude = [
 
 [dependency-groups]
 dev = [
+    "openpyxl>=3.0.10",  # tests read .xlsx fixtures
     "ruff>=0.14.9",
     "pytest>=6.0",
     "pytest-cov",
@@ -71,14 +58,6 @@ dev = [
 
 [tool.ruff]
 target-version = "py311"
-extend-exclude = [
-    # Frozen zones (see PLAN.md §2) — never linted or formatted.
-    "clampsuite/gui/**",
-    "clampsuite/__main__.py",
-    "clampsuite/resources.py",
-    "clampsuite/acq/**",
-    "clampsuite/final_analysis/**",
-]
 
 [tool.ruff.lint]
 # `select` replaces ruff's defaults, so spell the full set out: the default
@@ -98,13 +77,6 @@ markers = [
 
 [tool.coverage.run]
 source = ["clampsuite"]
-omit = [
-    "clampsuite/gui/**",
-    "clampsuite/__main__.py",
-    "clampsuite/acq/**",
-    "clampsuite/final_analysis/**",
-    "clampsuite/resources.py",
-]
 
 [tool.coverage.report]
 # Coverage floor ratchet (C8 spec: raise as chunks land; enforced from C8e).
