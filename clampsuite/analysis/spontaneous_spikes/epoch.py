@@ -72,11 +72,11 @@ class SpontaneousSpikeEpoch(BaseEpochAnalysis[SpontaneousSpikeConfig]):
             temp = SpontaneousSpikeAcquisition(acq_data=value)
             self._acquisitions[key] = temp
 
-    def features(self):
+    def _build_tables(self) -> None:
         """Builds the ``Acq Parameters`` and ``Spike Parameters`` tables."""
         spk_params = []
         acq_params = []
-        for value in self._acquisitions.values():
+        for value in self.accepted_acquisitions().values():
             acq_data, spk_data = value.data()
             spk_params.append(pd.DataFrame(spk_data))
             acq_params.append(acq_data)

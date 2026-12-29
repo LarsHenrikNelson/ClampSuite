@@ -71,11 +71,11 @@ class ChirpEpoch(BaseEpochAnalysis[ChirpConfig]):
             temp = ChirpAcquisition(acq_data=value)
             self._acquisitions[key] = temp
 
-    def features(self):
+    def _build_tables(self) -> None:
         """Builds ``Acq Parameters``, ``Frequency`` and ``Epoch Parameters``."""
         acq_params = []
         frequency_params = []
-        for value in self._acquisitions.values():
+        for value in self.accepted_acquisitions().values():
             acq_data, frequency_data = value.data()
             acq_params.append(acq_data)
             frequency_params.append(pd.DataFrame(frequency_data))

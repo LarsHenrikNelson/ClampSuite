@@ -15,8 +15,15 @@ import pytest
 
 from clampsuite.analysis.chirp.acq import ChirpAcquisitionConfig
 from clampsuite.analysis.chirp.epoch import ChirpConfig
-from clampsuite.analysis.current_clamp.epoch import CurrentClampConfig
-from clampsuite.analysis.postsynaptic.acq import PostSynapticAcquisition
+from clampsuite.analysis.current_clamp.acq import CurrentClampAcquisitionConfig
+from clampsuite.analysis.current_clamp.epoch import (
+    CurrentClampConfig,
+    CurrentClampEpoch,
+)
+from clampsuite.analysis.postsynaptic.acq import (
+    PostSynapticAcquisition,
+    PostSynapticAcquisitionConfig,
+)
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig
 from clampsuite.loader import (
     ABFLoader,
@@ -519,3 +526,296 @@ def test_saved_peaks_found_again_msn_epsc(msn_epsc_data_json):
     exp.analyze()
     misses = {44: [82718], 46: [72927], 53: [28588, 84156]}
     assert peak_misses(exp, 2) == (32, misses)
+
+
+# ---------------------------------------------------------------------------
+# Rejecting, re-analysis, progress and cancelling (C8l)
+# ---------------------------------------------------------------------------
+
+STRICT = CurrentClampAcquisitionConfig(velocity_threshold=1000)
+
+
+def current_clamp_manager(*epochs: int) -> ExpManager:
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.epochs = {i: make_epoch_acqs(i, 1 + 4 * i) for i in epochs or (0, 1)}
+    exp.add_analyses([CurrentClampConfig()])
+    return exp
+
+
+def psc_manager() -> ExpManager:
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.load_acqs(sorted(JSON_DIR.glob("*.json")))
+    exp.add_analyses([PostSynapticConfig()])
+    return exp
+
+
+def assert_same_data(data, expected):
+    assert data.keys() == expected.keys()
+    for key, epochs in expected.items():
+        assert list(data[key]) == list(epochs)
+        for epoch_id, tables in epochs.items():
+            assert data[key][epoch_id].keys() == tables.keys()
+            for name, table in tables.items():
+                pd.testing.assert_frame_equal(data[key][epoch_id][name], table)
+
+
+def acq_numbers(exp: ExpManager, epoch: int = 0, key: str = "current_clamp"):
+    return list(exp.get_all_data()[key][epoch]["Acq Parameters"]["Acq Number"])
+
+
+def test_get_acquisition():
+    exp = current_clamp_manager()
+    assert exp.get_acquisition(6) is exp.epochs[1][6]
+    with pytest.raises(ValueError, match="99 is not loaded"):
+        exp.get_acquisition(99)
+
+
+def test_reject_and_restore_give_identical_tables():
+    exp = current_clamp_manager()
+    exp.analyze()
+    before = exp.get_all_data()
+    analyzed = exp.analysis["current_clamp"][0]._acquisitions[2]
+
+    exp.reject(2)
+    after = exp.get_all_data()["current_clamp"]
+    assert 2 not in set(after[0]["Acq Parameters"]["Acq Number"])
+    assert 2 not in set(after[0]["Spike Parameters"]["Acq Number"])
+    assert 2 in exp.epochs[0]
+
+    exp.restore(2)
+    assert_same_data(exp.get_all_data(), before)
+    assert exp.analysis["current_clamp"][0]._acquisitions[2] is analyzed
+
+
+def test_restore_analyzes_an_acquisition_that_was_skipped():
+    reference = current_clamp_manager()
+    reference.analyze()
+    exp = current_clamp_manager()
+    exp.reject(2)
+    exp.analyze()
+    assert 2 not in exp.analysis["current_clamp"][0]._acquisitions
+    exp.restore(2)
+    assert_same_data(exp.get_all_data(), reference.get_all_data())
+
+
+def test_restore_after_a_whole_epoch_was_rejected():
+    reference = current_clamp_manager()
+    reference.analyze()
+    exp = current_clamp_manager()
+    for number in (1, 2, 3, 4):
+        exp.reject(number)
+    exp.analyze()
+    assert list(exp.get_all_data()["current_clamp"]) == [1]
+    for number in (4, 3, 2, 1):
+        exp.restore(number)
+    assert_same_data(exp.get_all_data(), reference.get_all_data())
+
+
+def test_rejecting_a_whole_epoch_after_the_analysis_leaves_it_out():
+    exp = current_clamp_manager()
+    exp.analyze()
+    before = exp.get_all_data()
+    for number in (1, 2, 3, 4):
+        exp.reject(number)
+    assert list(exp.get_all_data()["current_clamp"]) == [1]
+    exp.analysis["current_clamp"][0].features()
+    assert exp.analysis["current_clamp"][0].df_dict == {}
+    for number in (1, 2, 3, 4):
+        exp.restore(number)
+    assert_same_data(exp.get_all_data(), before)
+
+
+def test_reject_applies_to_every_analysis():
+    exp = current_clamp_manager(0)
+    config = ChirpAcquisitionConfig(chirp=chirp_stimulus(4), f0=1.0, f1=500.0)
+    exp.add_analyses([ChirpConfig(acquisition_config=config)])
+    exp.analyze()
+    exp.reject(1)
+    data = exp.get_all_data()
+    assert len(data["current_clamp"][0]["Acq Parameters"]) == 3
+    assert len(data["chirp"][0]["Acq Parameters"]) == 3
+
+
+def test_reject_and_restore_need_a_loaded_acquisition():
+    exp = current_clamp_manager()
+    for change in (exp.reject, exp.restore):
+        with pytest.raises(ValueError, match="99 is not loaded"):
+            change(99)
+    exp.restore(1)  # not rejected: nothing to do
+    assert exp.rejected == set()
+
+
+def test_edits_reach_the_tables_and_survive_a_rejection():
+    exp = psc_manager()
+    exp.analyze()
+    acq = exp.analysis["psc"][8]._acquisitions[344]
+    assert isinstance(acq, PostSynapticAcquisition)
+    before = len(exp.get_all_data()["psc"][8]["Event Parameters"])
+    acq.remove_event(acq.event_ids()[0])
+    edited = exp.get_all_data()
+    assert len(edited["psc"][8]["Event Parameters"]) == before - 1
+
+    exp.reject(344)
+    assert acq_numbers(exp, 8, "psc") == [343]
+    exp.restore(344)
+    assert_same_data(exp.get_all_data(), edited)
+
+
+def test_only_changed_epochs_are_recomputed(monkeypatch):
+    exp = current_clamp_manager()
+    exp.analyze()
+    built = []
+    build = CurrentClampEpoch._build_tables
+    monkeypatch.setattr(
+        CurrentClampEpoch,
+        "_build_tables",
+        lambda self: (built.append(self.epoch_id), build(self))[1],
+    )
+    exp.get_all_data()
+    exp.get_all_data()
+    assert built == [0, 1]
+    exp.reject(5)
+    exp.get_all_data()
+    assert built == [0, 1, 1]
+    exp.analyze_acquisition("current_clamp", 1)
+    exp.get_all_data()
+    assert built == [0, 1, 1, 0]
+
+
+def test_analyze_reports_progress():
+    exp = current_clamp_manager()
+    messages = []
+    exp.set_callback(messages.append)
+    exp.reject(3)
+    assert exp.analyze()
+    assert messages == [f"Analyzed {i} of 7" for i in range(1, 8)]
+
+
+def test_cancel_keeps_the_previous_results():
+    exp = current_clamp_manager()
+    exp.analyze()
+    before, analyzers = exp.get_all_data(), dict(exp.analysis["current_clamp"])
+    messages = []
+
+    def cancel_after_two(message):
+        messages.append(message)
+        if len(messages) == 2:
+            exp.cancel()
+
+    exp.set_callback(cancel_after_two)
+    assert not exp.analyze()
+    assert messages == ["Analyzed 1 of 8", "Analyzed 2 of 8", "Analysis cancelled"]
+    assert exp.analysis["current_clamp"] == analyzers
+    assert_same_data(exp.get_all_data(), before)
+
+    # The manager is still usable.
+    exp.set_callback(lambda message: None)
+    assert exp.analyze()
+    assert_same_data(exp.get_all_data(), before)
+
+
+def test_cancelled_first_analysis_has_no_results():
+    exp = current_clamp_manager()
+    exp.set_callback(lambda message: exp.cancel())
+    assert not exp.analyze()
+    assert exp.get_all_data() == {}
+
+
+def test_analyze_acquisition_with_other_settings():
+    exp = current_clamp_manager()
+    exp.analyze()
+    before = exp.get_all_data()
+    assert before["current_clamp"][0]["Acq Parameters"]["Freq (Hz)"].max() > 0
+
+    exp.analyze_acquisition("current_clamp", 2, STRICT)
+    data = exp.get_all_data()["current_clamp"]
+    assert data[0]["Acq Parameters"]["Freq (Hz)"].fillna(0).max() == 0
+    assert data[1] is before["current_clamp"][1]
+
+    # Without a config the epoch's own settings are used again.
+    exp.analyze_acquisition("current_clamp", 2)
+    assert_same_data(exp.get_all_data(), before)
+
+
+def test_analyze_epoch_with_other_settings():
+    exp = current_clamp_manager()
+    exp.analyze()
+    before = exp.get_all_data()["current_clamp"]
+    exp.reject(6)
+    config = CurrentClampConfig(acquisition_config=STRICT)
+    assert exp.analyze_epoch("current_clamp", 1, config)
+    data = exp.get_all_data()["current_clamp"]
+    assert list(data) == [0, 1]
+    assert data[0] is before[0]
+    assert len(data[1]["Acq Parameters"]) == 3
+
+    # A restored acquisition and a repeated analysis keep the epoch's settings.
+    exp.restore(6)
+    assert exp.get_all_data()["current_clamp"][1]["Spike Parameters"].empty
+    exp.analyze_epoch("current_clamp", 1)
+    assert exp.analysis["current_clamp"][1].config is config
+
+
+def test_partial_analysis_errors():
+    exp = current_clamp_manager()
+    with pytest.raises(ValueError, match="no 'current_clamp' analysis yet"):
+        exp.analyze_acquisition("current_clamp", 1)
+    with pytest.raises(ValueError, match="Epoch 9 is not loaded"):
+        exp.analyze_epoch("current_clamp", 9)
+    with pytest.raises(ValueError, match="No config for analysis 'psc'"):
+        exp.analyze_epoch("psc", 0)
+    with pytest.raises(ValueError, match="config is for 'psc'"):
+        exp.analyze_epoch("current_clamp", 0, PostSynapticConfig())
+    exp.analyze()
+    with pytest.raises(ValueError, match="config is for 'psc'"):
+        exp.analyze_acquisition("current_clamp", 1, PostSynapticAcquisitionConfig())
+
+
+@pytest.mark.parametrize("scope", ["all", "epoch", "acquisition"])
+def test_reanalysis_warns_about_discarded_edits(scope):
+    exp = psc_manager()
+    exp.analyze()
+    before = exp.get_all_data()
+    acq = exp.analysis["psc"][8]._acquisitions[344]
+    assert isinstance(acq, PostSynapticAcquisition)
+    acq.remove_event(0)
+    with pytest.warns(UserWarning, match="344.*hand edits are discarded") as record:
+        if scope == "all":
+            exp.analyze()
+        elif scope == "epoch":
+            exp.analyze_epoch("psc", 8)
+        else:
+            exp.analyze_acquisition("psc", 344)
+    assert len(record) == 1
+    assert_same_data(exp.get_all_data(), before)
+
+
+def test_curated_positions_are_used_when_one_acquisition_is_analyzed_again():
+    exp = psc_manager()
+    exp.apply_curation()
+    exp.analyze()
+    before = exp.get_all_data()
+    exp.analyze_acquisition("psc", 344)
+    assert_same_data(exp.get_all_data(), before)
+    # 343 was rejected in the old session; restoring measures its kept events.
+    exp.restore(343)
+    events = exp.get_all_data()["psc"][8]["Event Parameters"]
+    assert list(events.groupby("Acq Number").size()) == [19, 15]
+
+
+def test_clear():
+    exp = current_clamp_manager()
+    messages = []
+    exp.set_callback(messages.append)
+    exp.add_preprocessor(NoFilter())
+    exp.analyze()
+    exp.reject(1)
+    exp.clear()
+    assert (exp.epochs, exp.analysis, exp.rejected) == ({}, {}, set())
+    assert (exp.analysis_config, exp.preprocessing_params) == ([], [])
+    assert exp.loader is None
+    assert exp.get_all_data() == {}
+    exp.load_acqs(ABF_FILE)
+    assert messages[-1] == "Loaded acquisitions"

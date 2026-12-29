@@ -137,6 +137,7 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
         if config is None:
             config = CurrentClampAcquisitionConfig()
         # Analysis functions
+        self._analysis_done()
         acquisition = self.acq_data.acquisition
         self["baseline_mv"] = np.mean(acquisition[: self._pulse_start])
 

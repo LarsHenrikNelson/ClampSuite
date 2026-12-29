@@ -104,6 +104,7 @@ class ChirpAcquisition(BaseAcquisitionAnalysis):
             ValueError: If ``f0 >= f1``, the band contains no frequency bins, or
                 the chirp has no column for this acquisition.
         """
+        self._analysis_done()
         self.config = config
         self._spectrum = None
         freqs, z = self.z()

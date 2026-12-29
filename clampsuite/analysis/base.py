@@ -119,6 +119,8 @@ class BaseEpochAnalysis(ABC, Generic[ConfigT]):
         self._acquisitions: dict[str | int, BaseAcquisitionAnalysis] = {}
         self.epoch_id: int = 0
         self.df_dict: dict[str, pd.DataFrame] = {}
+        self.rejected: set[str | int] = set()
+        self._built_from: tuple | None = None
 
     @staticmethod
     @abstractmethod
@@ -126,8 +128,31 @@ class BaseEpochAnalysis(ABC, Generic[ConfigT]):
 
     def analyze(self):
         """Analyzes the acquistions in an epoch."""
-        for value in self._acquisitions.values():
-            value.analyze(self.config.acquisition_config)
+        for key in self._acquisitions:
+            self.analyze_acquisition(key)
+
+    def analyze_acquisition(
+        self,
+        acq_number: str | int,
+        config: BaseAcquisitionConfig | None = None,
+        **kwargs,
+    ) -> None:
+        """Analyze one acquisition of the epoch.
+
+        Args:
+            acq_number: Acquisition number.
+            config: Settings for this acquisition only. ``None`` uses the
+                epoch's ``config.acquisition_config``.
+            **kwargs: Passed on to the acquisition's ``analyze``.
+        """
+        if config is None:
+            config = self.config.acquisition_config
+        self._acquisitions[acq_number].analyze(config, **kwargs)
+        self._built_from = None
+
+    def accepted_acquisitions(self) -> dict[str | int, BaseAcquisitionAnalysis]:
+        """The acquisitions that are not in ``rejected``."""
+        return {k: v for k, v in self._acquisitions.items() if k not in self.rejected}
 
     @abstractmethod
     def load_acquisitions(
@@ -135,8 +160,29 @@ class BaseEpochAnalysis(ABC, Generic[ConfigT]):
     ):
         """Load acquisitions"""
 
+    def features(self) -> None:
+        """Build the tables in ``df_dict`` from the accepted acquisitions.
+
+        Does nothing when no acquisition was analyzed, edited, rejected or restored
+        since the last call. ``df_dict`` is empty when every acquisition is
+        rejected.
+        """
+        accepted = self.accepted_acquisitions()
+        built_from = (self.config, {k: v._revision for k, v in accepted.items()})
+        if (
+            self._built_from is not None
+            and self._built_from[0] is self.config
+            and self._built_from[1] == built_from[1]
+        ):
+            return
+        self.df_dict = {}
+        self._built_from = None
+        if accepted or not self._acquisitions:
+            self._build_tables()
+        self._built_from = built_from
+
     @abstractmethod
-    def features(self):
-        """Create data features from the raw acquisition data. Features are specific
+    def _build_tables(self) -> None:
+        """Fill ``df_dict`` from ``accepted_acquisitions()``. The tables are specific
         to the analysis.
         """

@@ -98,10 +98,10 @@ class PostSynapticEpoch(BaseEpochAnalysis):
         unknown = sorted(set(positions) - set(self._acquisitions))
         if unknown:
             raise ValueError(f"Acquisitions {unknown} are not in epoch {self.epoch_id}")
-        for key, value in self._acquisitions.items():
-            value.analyze(self.config.acquisition_config, positions.get(key))
+        for key in self._acquisitions:
+            self.analyze_acquisition(key, event_positions=positions.get(key))
 
-    def features(self):
+    def _build_tables(self) -> None:
         self.create_raw_data()
         self.get_features()
 
@@ -111,7 +111,7 @@ class PostSynapticEpoch(BaseEpochAnalysis):
         """
         event_params = []
         acq_params = []
-        for value in self._acquisitions.values():
+        for value in self.accepted_acquisitions().values():
             acq_data, event_data = value.data()
             event_params.append(pd.DataFrame(event_data))
             acq_params.append(acq_data)
@@ -136,7 +136,7 @@ class PostSynapticEpoch(BaseEpochAnalysis):
         """
         x = []
         y = []
-        for value in self._acquisitions.values():
+        for value in self.accepted_acquisitions().values():
             assert isinstance(value, PostSynapticAcquisition)
             x_, y_ = value.events()
             # Acquisitions without events return 1-D empty arrays that cannot be

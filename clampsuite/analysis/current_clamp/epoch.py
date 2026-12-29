@@ -87,7 +87,7 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
             temp = CurrentClampAcquisition(acq_data=value)
             self._acquisitions[key] = temp
 
-    def features(self):
+    def _build_tables(self) -> None:
         self.create_raw_data()
         self.get_epoch_features()
         self.get_acq_features()
@@ -98,7 +98,7 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
         """
         spk_params = []
         acq_params = []
-        for value in self._acquisitions.values():
+        for value in self.accepted_acquisitions().values():
             acq_data, spk_data = value.data()
             spk_params.append(pd.DataFrame(spk_data))
             acq_params.append(acq_data)
