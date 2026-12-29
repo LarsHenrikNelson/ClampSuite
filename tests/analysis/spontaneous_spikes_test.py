@@ -432,3 +432,93 @@ def test_epoch_without_acquisitions():
     assert epoch.df_dict["Acq Parameters"].empty
     assert isinstance(epoch.df_dict["Spike Parameters"], pd.DataFrame)
     assert epoch.df_dict["Spike Parameters"].empty
+
+
+# ---------------------------------------------------------------------------
+# Hand edits (C8l)
+# ---------------------------------------------------------------------------
+
+
+def spike_table(acq: SpontaneousSpikeAcquisition) -> pd.DataFrame:
+    return pd.DataFrame(acq.data()[1])
+
+
+def test_removed_spike_can_be_added_back():
+    acq = analyzed(spike_trace())
+    before, waveforms = spike_table(acq), acq.waveforms()[1]
+    summary = acq.data()[0]
+    trough = int(acq["spike_index"][4])
+
+    acq.remove_spike(4)
+    assert acq.event_ids() == [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11]
+    assert acq.data()[0]["n_spikes"] == 11
+    assert trough not in acq["spike_index"]
+
+    # A click 0.5 ms away snaps to the trough.
+    assert acq.add_spike(trough + 10) == 12
+    assert acq.event_ids() == [0, 1, 2, 3, 12, 5, 6, 7, 8, 9, 10, 11]
+    pd.testing.assert_frame_equal(spike_table(acq), before)
+    np.testing.assert_array_equal(acq.waveforms()[1], waveforms)
+    assert acq.data()[0] == summary
+
+
+def test_added_spike_is_not_screened():
+    acq = analyzed(spike_trace(), threshold=1000.0)
+    assert acq.event_ids() == []
+    acq.add_spike(int(expected_troughs()[3]))
+    assert acq.data()[0]["n_spikes"] == 1
+    assert acq.waveforms()[1].shape == (1, int(5 * FS / 1000))
+
+
+def test_removing_every_spike_matches_no_spikes():
+    acq = analyzed(spike_trace(starts=[20000]))
+    acq.remove_spike(0)
+    empty = analyzed(spike_trace(), threshold=1000.0)
+    assert acq.data()[1].keys() == empty.data()[1].keys()
+    assert acq.data()[0]["frequency_hz"] == 0
+    # The next id is still new.
+    assert acq.add_spike(20020) == 1
+
+
+@pytest.mark.parametrize("onset", [0, int(DURATION_S * FS) - 60])
+def test_added_spike_needs_a_full_waveform(onset):
+    acq = analyzed(spike_trace(starts=[20000, onset]))
+    assert acq.event_ids() == [0]
+    with pytest.raises(ValueError, match="too close to the edge"):
+        acq.add_spike(onset + 20)
+    assert acq.event_ids() == [0]
+    assert not acq.edited
+
+
+def test_unusable_spike_positions_raise():
+    acq = analyzed(spike_trace())
+    trough = int(acq["spike_index"][2])
+    for index, message in [
+        (-1, "outside"),
+        (int(DURATION_S * FS), "outside"),
+        (trough, "already in the list"),
+        (trough - 24, "No trough"),  # on the falling flank, 1.2 ms away
+    ]:
+        with pytest.raises(ValueError, match=message):
+            acq.add_spike(index)
+    with pytest.raises(ValueError, match="has no spike 99"):
+        acq.remove_spike(99)
+    assert not acq.edited
+
+
+def test_spike_edits_need_a_current_analysis():
+    acq = SpontaneousSpikeAcquisition(acq_data=make_acq(spike_trace()))
+    with pytest.raises(ValueError, match="Run analysis first"):
+        acq.add_spike(100)
+    acq.analyze(None)
+    acq.acq_data.offset = 5.0
+    with pytest.raises(ValueError, match="trace changed"):
+        acq.remove_spike(0)
+
+
+def test_spike_reanalysis_discards_edits_with_a_warning():
+    acq = analyzed(spike_trace())
+    acq.remove_spike(0)
+    with pytest.warns(UserWarning, match="hand edits are discarded"):
+        acq.analyze(None)
+    assert acq.event_ids() == list(range(12))

@@ -39,6 +39,15 @@ class BaseAcquisitionAnalysis(ABC):
         self._edited = False
         self._revision += 1
 
+    def _check_trace_unchanged(self, analyzed: np.ndarray) -> None:
+        """Raise if the trace is no longer the one that was analyzed."""
+        current = self.acq_data.acquisition
+        if current is not analyzed and not np.array_equal(current, analyzed):
+            raise ValueError(
+                f"Acquisition {self.acq_data.acq_number}: the trace changed since the "
+                "last analysis. Analyze it again before editing."
+            )
+
     def _edit_done(self) -> None:
         """Call after a hand edit changed the results."""
         self._edited = True

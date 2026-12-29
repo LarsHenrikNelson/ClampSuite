@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass
+from operator import index as as_index
 from typing import Literal
 
 import numpy as np
@@ -10,7 +11,9 @@ from ...functions.current_clamp import (
 )
 from ...functions.spontaneous_spikes import (
     ANALYSIS_VARIABLES,
+    extract_waveforms,
     find_spikes,
+    has_full_window,
     presence,
     waveform_features,
 )
@@ -76,6 +79,9 @@ class SpontaneousSpikeAcquisition(BaseAcquisitionAnalysis):
             "spike_index": np.ndarray(0),
             "waveforms": np.ndarray(0),
         }
+        self._event_ids: list[int] = []
+        self._next_event_id = 0
+        self._trace: np.ndarray | None = None
 
     def analyze(self, config: SpontaneousSpikeAcquisitionConfig | None) -> None:
         """Finds the spikes and measures their waveforms.
@@ -83,16 +89,111 @@ class SpontaneousSpikeAcquisition(BaseAcquisitionAnalysis):
         Args:
             config: Analysis configuration. ``None`` uses the
                 ``SpontaneousSpikeAcquisitionConfig`` defaults.
+
+        Analyzing again discards hand edits (:meth:`add_spike`,
+        :meth:`remove_spike`) with a ``UserWarning``.
         """
         if config is None:
             config = SpontaneousSpikeAcquisitionConfig()
-        self._config = config
         acquisition = self.acq_data.acquisition
         spikes, waveforms = find_spikes(acquisition, self.acq_data.fs, **asdict(config))
+        self._analysis_done()
+        self._config = config
+        self._trace = acquisition
+        self._event_ids = list(range(len(spikes)))
+        self._next_event_id = len(spikes)
+        self._store_spikes(spikes, waveforms)
+
+    def _store_spikes(self, spikes: np.ndarray, waveforms: np.ndarray) -> None:
         self._analysis_variables = {"spike_index": spikes, "waveforms": waveforms}
         if len(spikes) > 0:
             features = waveform_features(waveforms)
             self._analysis_variables.update(asdict(features))
+
+    def event_ids(self) -> list[int]:
+        """Id of every spike, in the order of ``waveforms()`` and the spike table
+        of ``data()``.
+
+        A spike keeps its id until the acquisition is analyzed again, and ids of
+        removed spikes are not reused.
+        """
+        return list(self._event_ids)
+
+    def add_spike(self, index: int, search_ms: float = 1.0) -> int:
+        """Add a spike by hand, without threshold screening.
+
+        Args:
+            index: Sample index of the preprocessed trace near the spike's trough.
+                The spike is placed at the lowest point within ``search_ms``.
+            search_ms: How far to look for the trough on either side, in ms.
+
+        Returns:
+            int: Id of the new spike.
+
+        Raises:
+            ValueError: If there is no trough within reach, if the spike is too
+                close to the edge of the trace for a full waveform, or if it is
+                already in the list. Nothing is changed.
+        """
+        config, trace = self._editable()
+        index = as_index(index)
+        if not 0 <= index < trace.size:
+            raise ValueError(f"Spike position {index} is outside the trace")
+        reach = int(search_ms * self.acq_data.s_r_c)
+        first = max(index - reach, 0)
+        window = trace[first : index + reach + 1]
+        lowest = int(window.argmin())
+        # The lowest point at an edge means the trace is still falling there.
+        if lowest in (0, window.size - 1):
+            raise ValueError(f"No trough within {search_ms} ms of {index}")
+        trough = first + lowest
+        spikes = self._analysis_variables["spike_index"].astype(int)
+        if trough in spikes:
+            raise ValueError(f"The spike at {trough} is already in the list")
+        if not has_full_window(
+            np.array([trough]),
+            trace.size,
+            self.acq_data.fs,
+            config.start,
+            config.end,
+        ).all():
+            raise ValueError(
+                f"The spike at {trough} is too close to the edge of the trace for a "
+                f"full waveform ({config.start} ms before, {config.end} ms after)"
+            )
+
+        event_id = self._next_event_id
+        self._next_event_id += 1
+        position = int(np.searchsorted(spikes, trough))
+        self._event_ids.insert(position, event_id)
+        self._store_edit(np.insert(spikes, position, trough))
+        return event_id
+
+    def remove_spike(self, event_id: int) -> None:
+        """Remove a spike by hand."""
+        self._editable()
+        if event_id not in self._event_ids:
+            raise ValueError(
+                f"Acquisition {self.acq_data.acq_number} has no spike {event_id}"
+            )
+        position = self._event_ids.index(event_id)
+        del self._event_ids[position]
+        self._store_edit(np.delete(self._analysis_variables["spike_index"], position))
+
+    def _editable(self) -> tuple[SpontaneousSpikeAcquisitionConfig, np.ndarray]:
+        """Config and trace of the last analysis, if edits can still use them."""
+        if self._config is None or self._trace is None:
+            raise ValueError("No spikes to edit. Run analysis first.")
+        self._check_trace_unchanged(self._trace)
+        return self._config, self._trace
+
+    def _store_edit(self, spikes: np.ndarray) -> None:
+        config, trace = self._editable()
+        waveforms = extract_waveforms(
+            trace, spikes, self.acq_data.fs, config.start, config.end
+        )
+        self._store_spikes(spikes, waveforms)
+        self._edit_done()
 
     def waveforms(self) -> PlotOutput:
         """Spike waveforms for plotting.

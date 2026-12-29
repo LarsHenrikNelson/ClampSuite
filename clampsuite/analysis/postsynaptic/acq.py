@@ -235,12 +235,7 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         """Config and trace of the last analysis, if edits can still use them."""
         if self._config is None or self._trace is None:
             raise ValueError("No events to edit. Run analysis first.")
-        current = self.acq_data.acquisition
-        if current is not self._trace and not np.array_equal(current, self._trace):
-            raise ValueError(
-                f"Acquisition {self.acq_data.acq_number}: the trace changed since the "
-                "last analysis. Analyze it again before editing events."
-            )
+        self._check_trace_unchanged(self._trace)
         return self._config, self._trace
 
     def _check_peak_is_free(
