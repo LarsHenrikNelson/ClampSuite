@@ -680,3 +680,195 @@ def test_epoch_rejects_positions_for_unknown_acquisitions():
     epoch.load_acquisitions(3, {1: make_acq(psc_trace(-1))})
     with pytest.raises(ValueError, match=r"\[7\] are not in epoch 3"):
         epoch.analyze({7: POSITIONS})
+
+
+# ---------------------------------------------------------------------------
+# Hand edits (C8l)
+# ---------------------------------------------------------------------------
+
+
+def snapshot(acq: PostSynapticAcquisition) -> pd.DataFrame:
+    """Every reported event value."""
+    return pd.DataFrame(acq.data()[1])
+
+
+def assert_unchanged(acq: PostSynapticAcquisition, ids, table):
+    assert acq.event_ids() == ids
+    pd.testing.assert_frame_equal(snapshot(acq), table)
+
+
+def assert_matches_a_fresh_fit(acq: PostSynapticAcquisition):
+    """Edited events have the values they get when measured from scratch."""
+    table = snapshot(acq)
+    fit_type = acq._events[0]._fit_type
+    for event, end in zip(acq._events, acq._fit_ends(acq._events), strict=True):
+        event.estimate_decay()
+        event.curve_fit_decay(fit_type, end)
+    pd.testing.assert_frame_equal(snapshot(acq), table)
+
+
+@pytest.mark.parametrize("fit_type", [0, 1, 2])
+@pytest.mark.parametrize(("sign", "invert"), [(-1, False), (1, True)])
+def test_removed_event_can_be_added_back(sign, invert, fit_type):
+    acq = analyzed(psc_trace(sign), invert=invert, curve_fit_decay=fit_type)
+    before = snapshot(acq)
+    start = int(acq.get_event(2)["start_index"])
+
+    acq.remove_event(2)
+    assert acq.event_ids() == [0, 1, 3, 4, 5]
+    assert len(snapshot(acq)) == 5
+    assert_matches_a_fresh_fit(acq)
+
+    # Back in its place, with a new id.
+    assert acq.add_event(start) == 6
+    assert acq.event_ids() == [0, 1, 6, 3, 4, 5]
+    pd.testing.assert_frame_equal(snapshot(acq), before)
+
+
+def test_added_event_is_not_screened():
+    acq = analyzed(psc_trace(), amp_threshold=100)
+    assert acq.event_ids() == []
+    acq.add_event(ONSETS[1] - 20)
+    assert acq.data()[0]["freq_hz"] == pytest.approx(0.5)
+
+
+def test_moved_peak_and_baseline_update_every_value():
+    acq = analyzed(psc_trace(), curve_fit_decay=1)
+    before = snapshot(acq)
+    event = acq.get_event(3)
+    peak, baseline = int(event["peak_index"]), int(event["baseline_index"])
+
+    acq.update_event(3, peak_index=peak + 5, baseline_index=baseline - 4)
+    after = snapshot(acq)
+    trace = acq.acq_data.acquisition
+    assert after["peak_ms"][3] == pytest.approx((peak + 5) / S_R_C)
+    assert after["rise_time_ms"][3] == pytest.approx((peak - baseline + 9) / S_R_C)
+    assert after["amplitude_pa"][3] == pytest.approx(
+        abs(trace[peak + 5] - trace[baseline - 4])
+    )
+    assert after["fit_tau"][3] != before["fit_tau"][3]
+    assert_matches_a_fresh_fit(acq)
+
+    # Undoing the edit restores the original numbers.
+    acq.update_event(3, peak_index=peak, baseline_index=baseline)
+    assert_unchanged(acq, list(range(6)), before)
+
+
+def test_baseline_edit_refits_the_previous_event():
+    """The previous decay fit ends at this event's baseline."""
+    acq = analyzed(psc_trace(onsets=[2000, 5000, 5200, 9000]), curve_fit_decay=1)
+    before = snapshot(acq)["fit_tau"]
+    acq.update_event(2, baseline_index=int(acq.get_event(1)["peak_index"]) + 30)
+    assert snapshot(acq)["fit_tau"][1] != before[1]
+    assert_matches_a_fresh_fit(acq)
+
+
+def test_events_stay_ordered_when_a_peak_moves_past_another():
+    acq = analyzed(psc_trace(onsets=[2000, 5000, 5100, 9000]))
+    acq.update_event(1, peak_index=int(acq.get_event(2)["peak_index"]) + 20)
+    assert acq.event_ids() == [0, 2, 1, 3]
+    assert peak_indices(acq) == sorted(peak_indices(acq))
+
+
+def test_baseline_may_lie_before_the_event_window():
+    acq = analyzed(psc_trace())
+    start = int(acq.get_event(1)["start_index"])
+    acq.update_event(1, baseline_index=start - 50)
+    assert acq.get_event(1)["baseline_index"] == start - 50
+
+
+def test_invalid_moves_leave_the_event_unchanged():
+    acq = analyzed(psc_trace(), curve_fit_decay=1)
+    before = snapshot(acq)
+    event = acq.get_event(1)
+    peak, baseline = int(event["peak_index"]), int(event["baseline_index"])
+    for move, message in [
+        ({"peak_index": baseline}, "before the peak"),
+        ({"peak_index": baseline - 1}, "before the peak"),
+        ({"baseline_index": peak}, "before the peak"),
+        ({"peak_index": int(event["end_index"])}, "outside the event window"),
+        ({"peak_index": int(event["start_index"]) - 1}, "outside the event window"),
+        ({"baseline_index": -1}, "before the start of the trace"),
+        ({"peak_index": peak + 2, "baseline_index": peak + 3}, "before the peak"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            acq.update_event(1, **move)
+    with pytest.raises(TypeError):
+        acq.update_event(1, peak_index=peak + 0.5)  # ty: ignore[invalid-argument-type]
+    assert_unchanged(acq, list(range(6)), before)
+    assert not acq.edited
+
+
+def test_peak_at_the_window_end_has_no_decay():
+    acq = analyzed(psc_trace(), curve_fit_decay=1)
+    acq.update_event(1, peak_index=int(acq.get_event(1)["end_index"]) - 1)
+    table = snapshot(acq)
+    assert np.isnan(table["est_tau_ms"][1])
+    assert np.isnan(table["fit_tau"][1])
+
+
+def test_two_events_cannot_share_a_peak():
+    acq = analyzed(psc_trace(onsets=[2000, 5000, 5100, 9000]))
+    before = snapshot(acq)
+    ids = acq.event_ids()
+    with pytest.raises(ValueError, match="belongs to event 2"):
+        acq.update_event(1, peak_index=int(acq.get_event(2)["peak_index"]))
+    with pytest.raises(ValueError, match="belongs to event 0"):
+        acq.add_event(int(acq.get_event(0)["start_index"]))
+    assert_unchanged(acq, ids, before)
+
+
+@pytest.mark.parametrize(
+    ("index", "message"),
+    [(-1, "outside"), (N, "outside"), (N - 100, "too close to the end")],
+)
+def test_unusable_added_position_raises(index, message):
+    acq = analyzed(psc_trace())
+    before = snapshot(acq)
+    with pytest.raises(ValueError, match=message):
+        acq.add_event(index)
+    assert_unchanged(acq, list(range(6)), before)
+
+
+def test_unknown_event_id_raises():
+    acq = analyzed(psc_trace())
+    for edit in (acq.get_event, acq.remove_event, acq.update_event):
+        with pytest.raises(ValueError, match="has no event 99"):
+            edit(99)
+
+
+def test_edits_need_an_analysis():
+    acq = PostSynapticAcquisition(acq_data=make_acq(psc_trace()))
+    with pytest.raises(ValueError, match="Run analysis first"):
+        acq.add_event(ONSETS[0])
+
+
+def test_edits_are_refused_after_the_trace_changed():
+    acq = analyzed(psc_trace())
+    acq.acq_data.gain = 1.0  # not a change
+    acq.remove_event(0)
+    acq.acq_data.gain = 2.0
+    with pytest.raises(ValueError, match="trace changed"):
+        acq.remove_event(1)
+
+
+def test_added_index_is_in_samples_of_the_resampled_trace():
+    acq = PostSynapticAcquisition(acq_data=make_acq(psc_trace()))
+    acq.acq_data.add_preprocessor(BSpline(order=2))
+    acq.analyze(None, event_positions=[])
+    acq.add_event(2 * (ONSETS[1] - 20))
+    assert acq.peaks()[0][0] == pytest.approx(ONSETS[1] / S_R_C, abs=1.5)
+
+
+def test_reanalysis_discards_edits_with_a_warning():
+    acq = analyzed(psc_trace())
+    before = snapshot(acq)
+    acq.remove_event(0)
+    assert acq.edited
+    with pytest.warns(UserWarning, match="hand edits are discarded"):
+        acq.analyze(PostSynapticAcquisitionConfig())
+    assert not acq.edited
+    assert_unchanged(acq, list(range(6)), before)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        acq.analyze(PostSynapticAcquisitionConfig())

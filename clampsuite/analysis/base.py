@@ -1,3 +1,4 @@
+import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, TypeVar
@@ -16,6 +17,32 @@ class BaseAcquisitionAnalysis(ABC):
 
     acq_data: AcquisitionData
     _analysis_variables: dict[str, Any] = field(default_factory=dict)
+
+    # Class defaults, not dataclass fields: subclasses override __post_init__.
+    _revision = 0
+    _edited = False
+
+    @property
+    def edited(self) -> bool:
+        """Whether results were edited by hand since the last analysis."""
+        return self._edited
+
+    def _analysis_done(self) -> None:
+        """Call just before ``analyze`` stores new results."""
+        if self._edited:
+            warnings.warn(
+                f"Acquisition {self.acq_data.acq_number}: analyzed again, "
+                "hand edits are discarded",
+                UserWarning,
+                stacklevel=3,
+            )
+        self._edited = False
+        self._revision += 1
+
+    def _edit_done(self) -> None:
+        """Call after a hand edit changed the results."""
+        self._edited = True
+        self._revision += 1
 
     @staticmethod
     @abstractmethod

@@ -1,3 +1,4 @@
+from operator import index as as_index
 from typing import Literal
 
 import numpy as np
@@ -50,6 +51,8 @@ class PostsynapticEvent:
         self._analysis_variables["est_tau_index"] = -1
         self._analysis_variables["est_tau_y"] = np.nan
         self._decay_fit = None
+        self._fit_type: Literal[0, 1, 2] = 0
+        self._fit_end: int | None = None
 
     def _invert_sign(self):
         if self._invert:
@@ -105,7 +108,45 @@ class PostsynapticEvent:
         self["est_tau_y"] = est_tau_y + baseline
         self["est_tau_index"] = est_tau_index + self["peak_index"]
 
+    def update(
+        self, peak_index: int | None = None, baseline_index: int | None = None
+    ) -> None:
+        """Move the peak and/or the baseline and measure the event again.
+
+        The decay is estimated again and refitted with the last fit type; every
+        other measurement is derived from the two indices.
+
+        Args:
+            peak_index: New peak, a sample index of the trace. Must lie inside
+                the event window. ``None`` keeps the current peak.
+            baseline_index: New baseline, a sample index of the trace. Must come
+                before the peak; it may lie before the event window. ``None``
+                keeps the current baseline.
+
+        Raises:
+            ValueError: If the indices are not valid. The event is unchanged.
+        """
+        peak = as_index(self["peak_index"] if peak_index is None else peak_index)
+        baseline = as_index(
+            self["baseline_index"] if baseline_index is None else baseline_index
+        )
+        start, end = self["start_index"], self["end_index"]
+        if not start <= peak < end:
+            raise ValueError(
+                f"Peak {peak} is outside the event window ({start} to {end - 1})"
+            )
+        if baseline < 0:
+            raise ValueError(f"Baseline {baseline} is before the start of the trace")
+        if baseline >= peak:
+            raise ValueError(f"Baseline {baseline} must come before the peak {peak}")
+        self["peak_index"] = peak
+        self["baseline_index"] = baseline
+        self.estimate_decay()
+        self.curve_fit_decay(self._fit_type, self._fit_end)
+
     def curve_fit_decay(self, curve_fit_type: Literal[0, 1, 2], end_index: int | None):
+        self._fit_type = curve_fit_type
+        self._fit_end = end_index
         peak = self["peak_index"]
         est_tau = self.est_tau()
         if np.isnan(est_tau):
@@ -130,6 +171,8 @@ class PostsynapticEvent:
             else:
                 self._decay_fit = DExpDecay()
             self._decay_fit.fit(x, y)
+        else:
+            self._decay_fit = None
 
     def decay(self) -> tuple[np.ndarray, np.ndarray]:
         if self._decay_fit is not None:

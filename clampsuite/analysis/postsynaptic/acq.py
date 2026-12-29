@@ -1,6 +1,7 @@
 import warnings
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from operator import index as as_index
 from typing import Literal
 
 import numpy as np
@@ -71,6 +72,9 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
     def __post_init__(self):
         events: list[PostsynapticEvent] = []
         self._events = events
+        self._event_ids: list[int] = []
+        self._next_event_id = 0
+        self._trace: np.ndarray | None = None
         self._decon_filter = FIRFilter(
             order=351,
             high_pass=None,
@@ -106,6 +110,9 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         the end of the trace, when no peak is found, or when it leads to the
         same peak as an earlier position. Positions outside the trace raise a
         ``ValueError``.
+
+        Analyzing again discards hand edits (:meth:`add_event`,
+        :meth:`remove_event`, :meth:`update_event`) with a ``UserWarning``.
         """
         if config is None:
             config = PostSynapticAcquisitionConfig()
@@ -116,17 +123,144 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         else:
             events = self._events_at(acquisition, config, event_positions)
 
-        end_index = len(events) - 1
-        for index, event in enumerate(events):
-            if index < end_index and index > 0:
-                event.curve_fit_decay(
-                    config.curve_fit_decay,
-                    events[index + 1]["baseline_index"],
-                )
-            else:
-                event.curve_fit_decay(config.curve_fit_decay, None)
+        for event, end in zip(events, self._fit_ends(events), strict=True):
+            event.curve_fit_decay(config.curve_fit_decay, end)
+        self._analysis_done()
         self._config = config
+        self._trace = acquisition
         self._events = events
+        self._event_ids = list(range(len(events)))
+        self._next_event_id = len(events)
+
+    @staticmethod
+    def _fit_ends(events: list[PostsynapticEvent]) -> list[int | None]:
+        """Where each event's decay fit must stop: at the next event's baseline.
+
+        The first and last events are not bounded (see C11a in PLAN.md).
+        """
+        ends: list[int | None] = [None] * len(events)
+        for index in range(1, len(events) - 1):
+            ends[index] = int(events[index + 1]["baseline_index"])
+        return ends
+
+    def event_ids(self) -> list[int]:
+        """Id of every event, in the order of ``events()``, ``peaks()`` and the
+        event table of ``data()``.
+
+        An event keeps its id until the acquisition is analyzed again, and ids of
+        removed events are not reused.
+        """
+        return list(self._event_ids)
+
+    def get_event(self, event_id: int) -> PostsynapticEvent:
+        """The event with this id. Change it with :meth:`update_event` only."""
+        return self._events[self._position(event_id)]
+
+    def add_event(self, index: int) -> int:
+        """Add an event by hand, without screening.
+
+        Args:
+            index: Sample index of the preprocessed trace where the event window
+                starts, just before the event. The peak is searched for from
+                there, at least 1 ms (at most 10 samples) later.
+
+        Returns:
+            int: Id of the new event.
+
+        Raises:
+            ValueError: If there is no measurable event, or if its peak already
+                belongs to another event. Nothing is changed.
+        """
+        config, trace = self._editable()
+        index = as_index(index)
+        if not 0 <= index < trace.size:
+            raise ValueError(f"Event position {index} is outside the trace")
+        events, dropped = self._measure_events(trace, config, np.array([index]))
+        if dropped:
+            raise ValueError(f"No event added at {index}: {next(iter(dropped))}")
+        event = events[0]
+        self._check_peak_is_free(event["peak_index"])
+
+        event_id = self._next_event_id
+        self._next_event_id += 1
+        event.curve_fit_decay(config.curve_fit_decay, None)
+        self._store_edit([*self._events, event], [*self._event_ids, event_id])
+        return event_id
+
+    def remove_event(self, event_id: int) -> None:
+        """Remove an event by hand."""
+        self._editable()
+        position = self._position(event_id)
+        self._store_edit(
+            self._events[:position] + self._events[position + 1 :],
+            self._event_ids[:position] + self._event_ids[position + 1 :],
+        )
+
+    def update_event(
+        self,
+        event_id: int,
+        peak_index: int | None = None,
+        baseline_index: int | None = None,
+    ) -> None:
+        """Move an event's peak and/or baseline by hand and measure it again.
+
+        Args:
+            event_id: Id of the event.
+            peak_index: New peak, a sample index of the preprocessed trace.
+            baseline_index: New baseline, a sample index of the preprocessed
+                trace.
+
+        Raises:
+            ValueError: If the indices are not valid (see
+                ``PostsynapticEvent.update``) or the peak already belongs to
+                another event. Nothing is changed.
+        """
+        self._editable()
+        event = self.get_event(event_id)
+        if peak_index is None and baseline_index is None:
+            return
+        if peak_index is not None:
+            self._check_peak_is_free(peak_index, ignore=event)
+        event.update(peak_index, baseline_index)
+        self._store_edit(self._events, self._event_ids)
+
+    def _position(self, event_id: int) -> int:
+        if event_id not in self._event_ids:
+            raise ValueError(
+                f"Acquisition {self.acq_data.acq_number} has no event {event_id}"
+            )
+        return self._event_ids.index(event_id)
+
+    def _editable(self) -> tuple[PostSynapticAcquisitionConfig, np.ndarray]:
+        """Config and trace of the last analysis, if edits can still use them."""
+        if self._config is None or self._trace is None:
+            raise ValueError("No events to edit. Run analysis first.")
+        current = self.acq_data.acquisition
+        if current is not self._trace and not np.array_equal(current, self._trace):
+            raise ValueError(
+                f"Acquisition {self.acq_data.acq_number}: the trace changed since the "
+                "last analysis. Analyze it again before editing events."
+            )
+        return self._config, self._trace
+
+    def _check_peak_is_free(
+        self, peak_index: float, ignore: PostsynapticEvent | None = None
+    ) -> None:
+        for event_id, event in zip(self._event_ids, self._events, strict=True):
+            if event is not ignore and event["peak_index"] == peak_index:
+                raise ValueError(
+                    f"Peak {peak_index} already belongs to event {event_id}"
+                )
+
+    def _store_edit(self, events: list[PostsynapticEvent], ids: list[int]) -> None:
+        """Order events by peak and refit those whose next event changed."""
+        order = sorted(range(len(events)), key=lambda i: events[i]["peak_index"])
+        self._events = [events[i] for i in order]
+        self._event_ids = [ids[i] for i in order]
+        for event, end in zip(self._events, self._fit_ends(self._events), strict=True):
+            if event._fit_end != end:
+                event.curve_fit_decay(event._fit_type, end)
+        self._edit_done()
 
     def _detect_events(
         self, acquisition: np.ndarray, config: PostSynapticAcquisitionConfig
