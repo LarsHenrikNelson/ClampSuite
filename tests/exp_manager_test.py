@@ -10,11 +10,14 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from clampsuite.analysis.chirp.acq import ChirpAcquisitionConfig
 from clampsuite.analysis.chirp.epoch import ChirpConfig
 from clampsuite.analysis.current_clamp.epoch import CurrentClampConfig
+from clampsuite.analysis.postsynaptic.acq import PostSynapticAcquisition
+from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig
 from clampsuite.loader import (
     ABFLoader,
     AcquisitionData,
@@ -387,3 +390,132 @@ def test_analyze_and_get_all_data_multiple_configs():
     # Both analyses ran on the same loaded acquisitions; analyze() does not
     # consume or mutate the raw data.
     assert np.isclose(exp.epochs[0][1].array[0], BASELINE_MV)
+
+
+# ---------------------------------------------------------------------------
+# Legacy JSON curation -> ExpManager (C8k)
+# ---------------------------------------------------------------------------
+
+JSON_DIR = DATA_DIR.parent / "json" / "2024_03_20_8"
+OLD_PEAK_MS = "Event time (ms)"
+
+
+def curated_manager(files: list[Path]) -> ExpManager:
+    """Manager holding the old GUI's filtered traces, with curation applied.
+
+    The old 600 Hz remez filter is not in ClampSuite, and peaks are searched for
+    again on the current trace. Using the saved filtered trace leaves the peak
+    search as the only difference from the old results.
+    """
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.load_acqs(files)
+    for path in files:
+        saved = JSONLoader.read_json(path)
+        number = int(saved["acq_number"])
+        acq = exp.epochs[int(saved["epoch"])][number]
+        acq.array = np.asarray(saved["final_array"], dtype=float)
+    exp.apply_curation()
+    exp.add_analyses([PostSynapticConfig()])
+    return exp
+
+
+def test_curated_events_match_the_old_results():
+    """AD0_343 is rejected in the YAML; AD0_344's 15 kept events have the peak
+    times listed in the old results workbook."""
+    files = sorted(JSON_DIR.glob("*.json"))
+    exp = curated_manager(files)
+    exp.analyze()
+    tables = exp.get_all_data()["psc"][8]
+
+    assert sorted(exp.epochs[8]) == [343, 344]
+    assert list(tables["Acq Parameters"]["Acq Number"]) == [344]
+    raw = pd.read_excel(JSON_DIR / "2024_03_20_8.xlsx", sheet_name="Raw data")
+    old = np.sort(raw.loc[raw["Acquisition"] == 344, OLD_PEAK_MS].to_numpy(float))
+    assert old.size == 15
+    np.testing.assert_allclose(tables["Event Parameters"]["Peak (ms)"], old, atol=0.05)
+    assert tables["Acq Parameters"]["Freq (Hz)"].iloc[0] == pytest.approx(15 / 10)
+
+
+def test_curated_events_are_all_kept_on_the_raw_trace():
+    """Peaks move on an unfiltered trace, but no kept event is lost."""
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.load_acqs([JSON_DIR / "2024_03_20_8_AD0_344.json"])
+    exp.apply_curation()
+    exp.add_analyses([PostSynapticConfig()])
+    exp.analyze()
+    assert len(exp.get_all_data()["psc"][8]["Event Parameters"]) == 15
+
+
+def test_epoch_with_only_rejected_acquisitions_is_skipped():
+    exp = curated_manager([JSON_DIR / "2024_03_20_8_AD0_343.json"])
+    exp.analyze()
+    assert exp.get_all_data() == {"psc": {}}
+
+
+def test_without_apply_curation_events_are_detected():
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.load_acqs(sorted(JSON_DIR.glob("*.json")))
+    exp.add_analyses([PostSynapticConfig()])
+    exp.analyze()
+    assert set(exp.analysis["psc"][8]._acquisitions) == {343, 344}
+
+
+def test_rejected_acquisitions_are_skipped_in_every_analysis():
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.epochs = {0: make_epoch_acqs(0, 1)}
+    exp.rejected = {1}
+    exp.add_analyses([CurrentClampConfig()])
+    exp.analyze()
+    assert set(exp.analysis["current_clamp"][0]._acquisitions) == {2, 3, 4}
+
+
+def test_apply_curation_needs_legacy_json():
+    exp = ExpManager()
+    exp.set_callback(lambda message: None)
+    exp.load_acqs(ABF_FILE)
+    with pytest.raises(ValueError, match="legacy JSON"):
+        exp.apply_curation()
+
+
+def peak_misses(exp: ExpManager, epoch: int) -> tuple[int, dict[int, list[int]]]:
+    """Count of kept events, and per acquisition the start positions of those
+    whose peak is not the saved one."""
+    assert isinstance(exp.loader, JSONLoader)
+    total = 0
+    misses = {}
+    for number, acq in exp.analysis["psc"][epoch]._acquisitions.items():
+        curation = exp.loader.curation[int(number)]
+        assert isinstance(acq, PostSynapticAcquisition)
+        assert curation.event_peaks is not None
+        peaks = [int(event["peak_index"]) for event in acq._events]
+        assert len(peaks) == curation.event_peaks.size
+        total += len(peaks)
+        missed = [
+            int(event["start_index"])
+            for event, old in zip(acq._events, curation.event_peaks, strict=True)
+            if event["peak_index"] != old
+        ]
+        if missed:
+            misses[int(number)] = missed
+    return total, misses
+
+
+def test_saved_peaks_found_again():
+    """33 of 34 kept events; the miss is a stacked event (C11)."""
+    exp = curated_manager(sorted(JSON_DIR.glob("*.json")))
+    exp.rejected = set()
+    exp.analyze()
+    assert peak_misses(exp, 8) == (34, {343: [42030]})
+
+
+def test_saved_peaks_found_again_msn_epsc(msn_epsc_data_json):
+    """28 of 32 kept events in the GIN set."""
+    json_files, _, _ = msn_epsc_data_json
+    exp = curated_manager(json_files)
+    exp.analyze()
+    misses = {44: [82718], 46: [72927], 53: [28588, 84156]}
+    assert peak_misses(exp, 2) == (32, misses)
