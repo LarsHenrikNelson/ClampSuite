@@ -69,10 +69,12 @@ class PostsynapticEvent:
         return y
 
     def find_peak(self):
+        # Ignore the first 1 ms of the window, but never more than 10 samples:
+        # above 10 kHz the window can start less than 1 ms before a real peak.
         peak = find_peak(
             self._event_array() * self._invert_sign(),
             self.fs,
-            adjust_pos=10,
+            adjust_pos=min(10, round(self.s_r_c)),
         )
         if peak > -1:
             self["peak_index"] = int(peak + int(self["start_index"]))

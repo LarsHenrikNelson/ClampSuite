@@ -920,3 +920,19 @@ def test_check_event_rejects_a_zero_amplitude_event():
 
     assert np.isnan(event.est_tau())
     assert not check_event(event, None, CRITERIA)
+
+
+@pytest.mark.parametrize(
+    ("fs", "ignored"), [(2500.0, 2), (5000.0, 5), (10000.0, 10), (50000.0, 10)]
+)
+def test_event_peak_search_ignores_1_ms_up_to_10_samples(monkeypatch, fs, ignored):
+    """BUG-56: it was 10 samples at every rate, i.e. 2 ms at 5 kHz."""
+    seen = []
+
+    def spy(array, fs, adjust_pos):
+        seen.append(adjust_pos)
+        return -1
+
+    monkeypatch.setattr("clampsuite.functions.mspsc.event.find_peak", spy)
+    PostsynapticEvent(np.zeros(5000), fs, 100, 30).find_peak()
+    assert seen == [ignored]

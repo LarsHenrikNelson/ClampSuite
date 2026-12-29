@@ -637,21 +637,17 @@ def test_failed_analysis_keeps_the_previous_result():
     "resample", [BSpline(order=4), Polyphase(up=8, down=2), Decimate(q=2)]
 )
 def test_given_positions_are_scaled_when_resampled(resample):
-    """Positions are raw sample indices; times in ms do not change.
-
-    The windows start 3 ms before the onsets because the peak search ignores the
-    first 10 samples, which is 2 ms after decimating (BUG-56).
-    """
-    positions = [onset - 30 for onset in ONSETS]
-    acq = analyzed_at(psc_trace(-1), positions, preprocessor=resample)
+    """Positions are raw sample indices; times in ms do not change. After
+    decimating, the peaks are within 10 samples of the window start (BUG-56)."""
+    acq = analyzed_at(psc_trace(-1), POSITIONS, preprocessor=resample)
     multiplier = resample.fs_multiplier
 
     assert acq.acq_data.fs == FS * multiplier
     assert [int(e["start_index"]) for e in acq._events] == [
-        round(i * multiplier) for i in positions
+        round(i * multiplier) for i in POSITIONS
     ]
     peaks_ms, _ = acq.peaks()
-    reference_ms, _ = analyzed_at(psc_trace(-1), positions).peaks()
+    reference_ms, _ = analyzed_at(psc_trace(-1), POSITIONS).peaks()
     np.testing.assert_allclose(peaks_ms, reference_ms, atol=0.5)
 
 
