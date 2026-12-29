@@ -126,6 +126,11 @@ class AcquisitionData:
 
     _preprocessors: list[Preprocessor] = field(default_factory=list)
 
+    # Array, settings and result of the last preprocessing run.
+    _cache: tuple[np.ndarray, tuple, np.ndarray] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
     @property
     def fs(self):
         return self._fs * self._fs_multiplier
@@ -194,18 +199,48 @@ class AcquisitionData:
 
     @property
     def acquisition(self) -> np.ndarray:
-        if self.rc_check_pulse_start_index != self.rc_check_pulse_end_index:
-            data = (
-                self.array[: self.rc_check_pulse_start_index] * self.gain + self.offset
-            )
-        else:
-            data = self.array * self.gain + self.offset
+        """Acquisition after gain, offset and preprocessing.
 
+        The trace is computed once and returned again until the array, gain,
+        offset, sampling rate, RC window or a preprocessor (or one of its
+        settings) changes. It is read-only; copy it before modifying it. After
+        changing ``array`` in place, call :meth:`clear_cache`.
+        """
+        settings = (
+            self.gain,
+            self.offset,
+            self._fs,
+            self.rc_check_pulse_start_index,
+            self.rc_check_pulse_end_index,
+            repr(self._preprocessors),
+        )
+        if self._cache is not None:
+            array, cached_settings, trace = self._cache
+            if array is self.array and cached_settings == settings:
+                return trace
+
+        data = self._raw(self.array) * self.gain + self.offset
+        fs = self._fs
         for preprocessor in self._preprocessors:
-            data = preprocessor(data, self.fs)
+            data = preprocessor(data, fs)
             if isinstance(preprocessor, Resample):
-                self._fs_multiplier = preprocessor.fs_multiplier
-        return data
+                fs *= preprocessor.fs_multiplier
+        self._fs_multiplier = fs / self._fs
+        # A view, so an array owned by a preprocessor stays writeable.
+        trace = np.asarray(data).view()
+        trace.flags.writeable = False
+        self._cache = (self.array, settings, trace)
+        return trace
+
+    def clear_cache(self) -> None:
+        """Recompute :attr:`acquisition` on the next read."""
+        self._cache = None
+
+    def _raw(self, array: np.ndarray) -> np.ndarray:
+        """The array without the access resistance check at its end."""
+        if self.rc_check_pulse_start_index != self.rc_check_pulse_end_index:
+            return array[: self.rc_check_pulse_start_index]
+        return array
 
     def get_baseline(self, step: int | None = None) -> np.ndarray:
         """Baseline of the acquisition after preprocessing.
@@ -215,17 +250,15 @@ class AcquisitionData:
         ``Detrend`` preprocessor. When no detrending ran, the processed
         data itself is returned as the baseline.
         """
-        if self.rc_check_pulse_start_index != self.rc_check_pulse_end_index:
-            data = self.array[: self.rc_check_pulse_start_index] * self.gain
-        else:
-            data = self.array * self.gain
-
+        data = self._raw(self.array) * self.gain
         if step is None:
             step = len(self._preprocessors)
+        fs = self._fs
         baseline: np.ndarray | None = None
-        for i in range(step):
-            preprocessor = self._preprocessors[i]
-            data = preprocessor(data, self.fs)
+        for preprocessor in self._preprocessors[:step]:
+            data = preprocessor(data, fs)
+            if isinstance(preprocessor, Resample):
+                fs *= preprocessor.fs_multiplier
             if isinstance(preprocessor, Detrend):
                 baseline = preprocessor.baseline_
         if baseline is None:
@@ -235,6 +268,7 @@ class AcquisitionData:
     def clear_preprocessors(self) -> None:
         """Remove all preprocessing steps."""
         self._preprocessors.clear()
+        self._fs_multiplier = 1.0
 
     def add_preprocessor(
         self, preprocessor: Preprocessor | list[Preprocessor]
