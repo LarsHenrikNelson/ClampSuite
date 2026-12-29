@@ -37,6 +37,7 @@ from clampsuite.functions.template_psc import TemplateParams, create_template
 from clampsuite.loader import JSONLoader
 from clampsuite.loader.acquisition_data import AcquisitionData
 from clampsuite.preprocess.filter import FIRFilter
+from clampsuite.preprocess.resample import BSpline, Decimate, Polyphase
 
 FS = 10000.0
 S_R_C = FS / 1000
@@ -495,3 +496,191 @@ def test_noisy_recording_analyzes(baseline_method, curve_fit_decay):
     _, event_data = acq.data()
     assert len(event_data["amplitude_pa"]) > 0
     assert (event_data["amplitude_pa"] > config.amp_threshold).all()
+
+
+# ---------------------------------------------------------------------------
+# C8k: measuring given event positions (curated events)
+# ---------------------------------------------------------------------------
+
+# Window starts 1 ms before each onset, like a saved detection position.
+POSITIONS = [onset - 10 for onset in ONSETS]
+
+
+def analyzed_at(
+    array: np.ndarray, positions, preprocessor=None, **config
+) -> PostSynapticAcquisition:
+    acq_data = make_acq(array)
+    if preprocessor is not None:
+        acq_data.add_preprocessor(preprocessor)
+    acq = PostSynapticAcquisition(acq_data=acq_data)
+    acq.analyze(PostSynapticAcquisitionConfig(**config), positions)
+    return acq
+
+
+@pytest.mark.parametrize("sign, invert", [(-1, False), (+1, True)])
+def test_given_positions_measure_like_detected_events(sign, invert):
+    detected = analyzed(psc_trace(sign), invert=invert)
+    given = analyzed_at(psc_trace(sign), POSITIONS, invert=invert)
+
+    assert peak_indices(given) == peak_indices(detected)
+    assert [int(e["start_index"]) for e in given._events] == POSITIONS
+    _, given_data = given.data()
+    _, detected_data = detected.data()
+    assert set(given_data) == set(detected_data)
+    np.testing.assert_allclose(
+        given_data["amplitude_pa"], detected_data["amplitude_pa"]
+    )
+
+
+def test_given_positions_skip_detection_and_screening(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("given positions must not be detected or screened")
+
+    for name in ("deconvolve_array", "template_match", "find_events"):
+        monkeypatch.setattr(psc_acq, name, fail)
+    monkeypatch.setattr(psc_acq.create_events, "check_event", fail)
+
+    assert_one_peak_per_onset(analyzed_at(psc_trace(-1), POSITIONS))
+
+
+def test_events_that_fail_screening_are_kept_when_given():
+    criteria = {"amp_threshold": 1000, "min_rise_time": 100, "mini_spacing": 1000}
+    assert analyzed(psc_trace(-1), **criteria)._events == []
+    assert_one_peak_per_onset(analyzed_at(psc_trace(-1), POSITIONS, **criteria))
+
+
+def test_only_the_given_events_are_measured():
+    acq = analyzed_at(psc_trace(-1), POSITIONS[1:3])
+    assert len(acq._events) == 2
+    acq_data, _ = acq.data()
+    assert acq_data["freq_hz"] == pytest.approx(2 / (N / FS))
+
+
+@pytest.mark.parametrize("empty", [[], (), np.array([], dtype=int)])
+def test_no_given_positions_means_no_events(empty):
+    acq = analyzed_at(psc_trace(-1), empty)
+    acq_data, event_data = acq.data()
+    assert acq._events == []
+    assert acq_data["freq_hz"] == 0.0
+    assert dict(event_data) == {}
+
+
+def test_given_positions_can_be_unsorted():
+    acq = analyzed_at(psc_trace(-1), POSITIONS[::-1])
+    assert_one_peak_per_onset(acq)
+
+
+def test_given_events_are_ordered_by_peak(monkeypatch):
+    """Two stacked windows can find their peaks in swapped order; intervals and
+    decay-fit bounds need the events in peak order."""
+    peaks = {4990: 5160, 5140: 5010}
+
+    def swapped(event):
+        event["peak_index"] = peaks[event["start_index"]]
+
+    monkeypatch.setattr(psc_acq.PostsynapticEvent, "find_peak", swapped)
+    monkeypatch.setattr(
+        psc_acq.PostsynapticEvent,
+        "find_baseline",
+        lambda event: event.__setitem__("baseline_index", event["peak_index"] - 10),
+    )
+    acq = analyzed_at(psc_trace(-1, onsets=[5000, 5150]), [4990, 5140])
+    assert peak_indices(acq) == [5010, 5160]
+
+
+def test_position_too_close_to_the_end_is_dropped_with_a_warning():
+    trace = psc_trace(-1)
+    window = int(30 * S_R_C)
+    # The last position whose window fits is accepted without a warning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        analyzed_at(trace, [POSITIONS[0], N - window])
+    with pytest.warns(UserWarning, match=rf"\[{N - window + 1}\].*end of the trace"):
+        acq = analyzed_at(trace, [*POSITIONS, N - window + 1])
+    assert_one_peak_per_onset(acq)
+
+
+def test_position_without_a_peak_is_dropped_with_a_warning():
+    trace = np.zeros(N)
+    with pytest.warns(UserWarning, match=r"Acquisition 1: .*\[100\].*no peak"):
+        acq = analyzed_at(trace, [100])
+    assert acq._events == []
+
+
+def test_positions_with_the_same_peak_keep_the_first():
+    with pytest.warns(UserWarning, match=rf"\[{POSITIONS[0] + 3}\].*same peak"):
+        acq = analyzed_at(psc_trace(-1), [POSITIONS[0] + 3, *POSITIONS])
+    assert_one_peak_per_onset(acq)
+    assert acq._events[0]["start_index"] == POSITIONS[0]
+
+
+@pytest.mark.parametrize("position", [-1, N])
+def test_position_outside_the_trace_raises(position):
+    with pytest.raises(ValueError, match="outside the trace"):
+        analyzed_at(psc_trace(-1), [POSITIONS[0], position])
+
+
+@pytest.mark.parametrize("positions", [[199.5, 499.0], [[1990, 4990]]])
+def test_positions_must_be_a_flat_list_of_sample_indices(positions):
+    with pytest.raises(ValueError, match="1-D sequence of sample indices"):
+        analyzed_at(psc_trace(-1), positions)
+
+
+def test_failed_analysis_keeps_the_previous_result():
+    acq = analyzed_at(psc_trace(-1), POSITIONS)
+    with pytest.raises(ValueError):
+        acq.analyze(PostSynapticAcquisitionConfig(), [N])
+    assert_one_peak_per_onset(acq)
+
+
+@pytest.mark.parametrize(
+    "resample", [BSpline(order=4), Polyphase(up=8, down=2), Decimate(q=2)]
+)
+def test_given_positions_are_scaled_when_resampled(resample):
+    """Positions are raw sample indices; times in ms do not change.
+
+    The windows start 3 ms before the onsets because the peak search ignores the
+    first 10 samples, which is 2 ms after decimating (BUG-56).
+    """
+    positions = [onset - 30 for onset in ONSETS]
+    acq = analyzed_at(psc_trace(-1), positions, preprocessor=resample)
+    multiplier = resample.fs_multiplier
+
+    assert acq.acq_data.fs == FS * multiplier
+    assert [int(e["start_index"]) for e in acq._events] == [
+        round(i * multiplier) for i in positions
+    ]
+    peaks_ms, _ = acq.peaks()
+    reference_ms, _ = analyzed_at(psc_trace(-1), positions).peaks()
+    np.testing.assert_allclose(peaks_ms, reference_ms, atol=0.5)
+
+
+@pytest.mark.parametrize("curve_fit_decay", [0, 1])
+def test_closely_stacked_events_are_measured(curve_fit_decay):
+    """Events closer than ``mini_spacing`` never reached the decay fit before."""
+    trace = psc_trace(-1, onsets=[5000, 5015])
+    acq = analyzed_at(trace, [4990, 5014], curve_fit_decay=curve_fit_decay)
+    _, event_data = acq.data()
+    assert len(acq._events) == 2
+    assert np.isfinite(event_data["amplitude_pa"]).all()
+
+
+def test_epoch_measures_given_positions_and_detects_the_rest():
+    epoch = PostSynapticEpoch(config=PostSynapticConfig())
+    epoch.load_acquisitions(
+        3, {k: make_acq(psc_trace(-1, seed=k), k) for k in (1, 2, 3)}
+    )
+    epoch.analyze({1: POSITIONS[:2], 2: []})
+    epoch.features()
+
+    counts = epoch.df_dict["Event Parameters"]["Acq Number"].value_counts()
+    assert counts.to_dict() == {1: 2, 3: len(ONSETS)}
+    freq = epoch.df_dict["Acq Parameters"].set_index("Acq Number")["Freq (Hz)"]
+    assert freq[2] == 0.0
+
+
+def test_epoch_rejects_positions_for_unknown_acquisitions():
+    epoch = PostSynapticEpoch(config=PostSynapticConfig())
+    epoch.load_acquisitions(3, {1: make_acq(psc_trace(-1))})
+    with pytest.raises(ValueError, match=r"\[7\] are not in epoch 3"):
+        epoch.analyze({7: POSITIONS})

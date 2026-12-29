@@ -1,8 +1,10 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 
 from ...functions.utilities import map_keys
 from ...loader.acquisition_data import AcquisitionData
@@ -82,6 +84,22 @@ class PostSynapticEpoch(BaseEpochAnalysis):
         for key, value in acquisitions.items():
             temp = PostSynapticAcquisition(acq_data=value)
             self._acquisitions[key] = temp
+
+    def analyze(self, event_positions: Mapping[int, ArrayLike] | None = None):
+        """Analyzes the acquisitions in the epoch.
+
+        Args:
+            event_positions (Mapping[int, ArrayLike], optional): Given event
+            positions per acquisition number, measured instead of detected (see
+            ``PostSynapticAcquisition.analyze``). Acquisitions without an entry
+            are detected as usual.
+        """
+        positions = event_positions or {}
+        unknown = sorted(set(positions) - set(self._acquisitions))
+        if unknown:
+            raise ValueError(f"Acquisitions {unknown} are not in epoch {self.epoch_id}")
+        for key, value in self._acquisitions.items():
+            value.analyze(self.config.acquisition_config, positions.get(key))
 
     def features(self):
         self.create_raw_data()

@@ -1,8 +1,10 @@
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from ...functions.mspsc import (
     BaselineMethods,
@@ -79,12 +81,57 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         )
         self._config = None
 
-    def analyze(self, config: PostSynapticAcquisitionConfig | None) -> None:
+    def analyze(
+        self,
+        config: PostSynapticAcquisitionConfig | None,
+        event_positions: ArrayLike | None = None,
+    ) -> None:
+        """Detect and measure events, or measure events at given positions.
+
+        Args:
+            config: Analysis parameters; ``None`` uses the defaults.
+            event_positions: Sample indices where the event windows start, e.g.
+                hand-curated events (``LegacyCuration.event_positions``). They
+                index the acquisition before preprocessing and are scaled when a
+                ``Resample`` preprocessor changes the sampling rate. Detection
+                and screening are skipped, so an event is kept whatever its
+                amplitude, rise, decay or spacing. ``None`` detects events; an
+                empty sequence means the acquisition has no events.
+
+        Peaks are searched for again from each position, so they follow the
+        current preprocessing. On an unfiltered trace the search can stop at
+        noise or at a neighboring event: low-pass filter as for detection.
+
+        A position is dropped with a ``UserWarning`` when its window runs past
+        the end of the trace, when no peak is found, or when it leads to the
+        same peak as an earlier position. Positions outside the trace raise a
+        ``ValueError``.
+        """
         if config is None:
             config = PostSynapticAcquisitionConfig()
-        self._config = config
 
         acquisition = self.acq_data.acquisition
+        if event_positions is None:
+            events = self._detect_events(acquisition, config)
+        else:
+            events = self._events_at(acquisition, config, event_positions)
+
+        end_index = len(events) - 1
+        for index, event in enumerate(events):
+            if index < end_index and index > 0:
+                event.curve_fit_decay(
+                    config.curve_fit_decay,
+                    events[index + 1]["baseline_index"],
+                )
+            else:
+                event.curve_fit_decay(config.curve_fit_decay, None)
+        self._config = config
+        self._events = events
+
+    def _detect_events(
+        self, acquisition: np.ndarray, config: PostSynapticAcquisitionConfig
+    ) -> list[PostsynapticEvent]:
+        """Detect events, measure them and keep those that pass screening."""
         template_params = self._signed_template(config)
 
         if config.method == "template_match":
@@ -98,34 +145,10 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
                 self._decon_filter,
             )
 
-        events = find_events(
+        starts = find_events(
             output, config.mini_spacing, config.sensitivity, self.acq_data.fs
         )
-        size = acquisition.size
-        event_peaks: list[int | float] = []
-        postsynaptic_events: list[PostsynapticEvent] = []
-        for peak in events:
-            if (size - peak) >= (config.event_length * self.acq_data.s_r_c):
-                event = PostsynapticEvent(
-                    array=acquisition,
-                    fs=self.acq_data.fs,
-                    start_index=peak,
-                    event_length=config.event_length,
-                    invert=config.invert,
-                    baseline_method=config.baseline_method,
-                )
-                event.find_peak()
-                event_peak: int | float = event["peak_index"]
-
-                # Screen out methods using the function.
-                # See the function below for further details.
-                if event_peak > 0 and event_peak not in event_peaks:
-                    event_peaks.append(event_peak)
-                    postsynaptic_events += [event]
-
-        for event in postsynaptic_events:
-            event.find_baseline()
-            event.estimate_decay()
+        candidates, _ = self._measure_events(acquisition, config, starts)
 
         criteria = create_events.EventCriteria(
             config.mini_spacing,
@@ -137,23 +160,87 @@ class PostSynapticAcquisition(BaseAcquisitionAnalysis):
         )
         # Spacing is measured from the last *accepted* event, so a rejected
         # candidate cannot suppress its neighbor.
-        cleaned_events: list[PostsynapticEvent] = []
-        for event in postsynaptic_events:
-            previous = cleaned_events[-1] if cleaned_events else None
+        events: list[PostsynapticEvent] = []
+        for event in candidates:
+            previous = events[-1] if events else None
             if create_events.check_event(event, previous, criteria):
-                cleaned_events.append(event)
-        postsynaptic_events: list[PostsynapticEvent] = cleaned_events
+                events.append(event)
+        return events
 
-        end_index = len(postsynaptic_events) - 1
-        for index, event in enumerate(postsynaptic_events):
-            if index < end_index and index > 0:
-                event.curve_fit_decay(
-                    config.curve_fit_decay,
-                    postsynaptic_events[index + 1]["baseline_index"],
-                )
+    def _events_at(
+        self,
+        acquisition: np.ndarray,
+        config: PostSynapticAcquisitionConfig,
+        event_positions: ArrayLike,
+    ) -> list[PostsynapticEvent]:
+        """Measure the events at given positions, without screening."""
+        positions = np.asarray(event_positions)
+        if positions.size == 0:
+            return []
+        if positions.ndim != 1 or not np.issubdtype(positions.dtype, np.integer):
+            raise ValueError("event_positions must be a 1-D sequence of sample indices")
+        positions = np.sort(positions)
+        # `acquisition` was read before this, so the multiplier is up to date.
+        scaled = positions * self.acq_data._fs_multiplier
+        outside = (positions < 0) | (scaled >= acquisition.size)
+        if outside.any():
+            raise ValueError(
+                f"Acquisition {self.acq_data.acq_number}: event positions "
+                f"{positions[outside].tolist()} are outside the trace"
+            )
+
+        starts = np.round(scaled).astype(int)
+        events, dropped = self._measure_events(acquisition, config, starts)
+        for reason, indices in dropped.items():
+            warnings.warn(
+                f"Acquisition {self.acq_data.acq_number}: dropped event positions "
+                f"{positions[indices].tolist()} ({reason})",
+                UserWarning,
+                stacklevel=3,
+            )
+        # A stacked event can peak before the one that starts ahead of it.
+        return sorted(events, key=lambda event: event["peak_index"])
+
+    def _measure_events(
+        self,
+        acquisition: np.ndarray,
+        config: PostSynapticAcquisitionConfig,
+        starts: np.ndarray,
+    ) -> tuple[list[PostsynapticEvent], dict[str, list[int]]]:
+        """Measure one event per start index.
+
+        Returns:
+            The measured events, and the indices into ``starts`` that gave no
+            event, grouped by reason.
+        """
+        window = config.event_length * self.acq_data.s_r_c
+        peaks: set[float] = set()
+        events: list[PostsynapticEvent] = []
+        dropped: defaultdict[str, list[int]] = defaultdict(list)
+        for index, start in enumerate(starts):
+            if (acquisition.size - start) < window:
+                dropped["too close to the end of the trace"].append(index)
+                continue
+            event = PostsynapticEvent(
+                array=acquisition,
+                fs=self.acq_data.fs,
+                start_index=start,
+                event_length=config.event_length,
+                invert=config.invert,
+                baseline_method=config.baseline_method,
+            )
+            event.find_peak()
+            peak = event["peak_index"]
+            if peak <= 0:
+                dropped["no peak found"].append(index)
+            elif peak in peaks:
+                dropped["same peak as an earlier position"].append(index)
             else:
-                event.curve_fit_decay(config.curve_fit_decay, None)
-        self._events = postsynaptic_events
+                peaks.add(peak)
+                event.find_baseline()
+                event.estimate_decay()
+                events.append(event)
+        return events, dropped
 
     @staticmethod
     def _signed_template(config: PostSynapticAcquisitionConfig) -> TemplateParams:
