@@ -29,10 +29,15 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     currents, ``True`` for outward (positive-going) ones. The analysis derives the
     template's sign from it, so only ``|template_params.amplitude|`` matters.
 
-    ``baseline_method`` picks the event-baseline finder: ``"slope_walk"`` (the
-    original algorithm, default) or ``"climb"`` (walks back up the rise to the
-    pre-event top and returns the knee where the drop begins; independent of the
-    holding current). Both are kept so they can be compared on real data.
+    ``baseline_method`` picks the event-baseline finder: ``"climb"`` (default;
+    walks back up the rise to the pre-event top and returns the knee where the
+    drop begins; independent of the holding current) or ``"slope_walk"`` (the
+    original algorithm; its result depends on the holding current).
+
+    ``decay_rise`` rejects events whose estimated decay is not longer than their
+    rise. Turn it on for cells with slow events and membrane noise (pyramidal
+    neurons, MSNs); leave it off for cells with very fast events (PV neurons),
+    where it rejects real ones.
     """
 
     @staticmethod
@@ -43,15 +48,15 @@ class PostSynapticAcquisitionConfig(BaseAcquisitionConfig):
     sensitivity: int | float = 4
     amp_threshold: int | float = 4
     mini_spacing: int | float = 2
-    min_rise_time: int | float = 0.5
+    min_rise_time: int | float = 0.3
     max_rise_time: int | float = 4
     min_decay_time: int | float = 0.5
     event_length: int | float = 30
-    decay_rise: bool = True
+    decay_rise: bool = False
     invert: bool = False
     method: EventMethods = "weiner"
     curve_fit_decay: Literal[0, 1, 2] = 0
-    baseline_method: BaselineMethods = "slope_walk"
+    baseline_method: BaselineMethods = "climb"
 
 
 @register_acquisition

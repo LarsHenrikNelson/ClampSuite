@@ -2,8 +2,10 @@ import pytest
 
 from tests.data_downloads import (
     CSJSON_DATA_URL,
+    MSN_EPSC_EXTRA_FILES,
     SCANIMAGE_DATA_URL,
     URLS,
+    download_extra_files,
     download_test_acquisitions,
 )
 
@@ -36,6 +38,28 @@ def current_clamp_data_json():
         filetype="json",
     )
     return files
+
+
+@pytest.fixture(scope="session")
+def msn_epsc_data_json():
+    """The 10 msn_epsc JSONs plus the experiment's YAML and xlsx.
+
+    Returns ``(json_paths, yaml_path, xlsx_path)``.
+    """
+    acq_type = "msn_epsc"
+    prefix = URLS[acq_type][1]
+    test_files = URLS[acq_type][0]
+    files = download_test_acquisitions(
+        parent_url=CSJSON_DATA_URL,
+        acq_type=acq_type,
+        acq_prefix=prefix,
+        acqs=test_files,
+        filetype="json",
+    )
+    yaml_path, xlsx_path = download_extra_files(
+        CSJSON_DATA_URL, acq_type, MSN_EPSC_EXTRA_FILES
+    )
+    return files, yaml_path, xlsx_path
 
 
 @pytest.fixture(scope="session")
@@ -136,6 +160,7 @@ def iir_zero_input_data():
 NETWORK_FIXTURE_NAMES = {
     "current_clamp_data_scanimage",
     "current_clamp_data_json",
+    "msn_epsc_data_json",
     "msn_mepsc_data_scanimage",
     "olfp_data_scanimage",
     "oepsc_data_scanimage",

@@ -30,7 +30,7 @@ class PostsynapticEvent:
         start_index: int,
         event_length: float,
         invert: bool = False,
-        baseline_method: BaselineMethods = "slope_walk",
+        baseline_method: BaselineMethods = "climb",
     ):
         self.array = array
         self.baseline_method = baseline_method

@@ -692,6 +692,14 @@ def test_estimate_decay_without_return_to_baseline_is_nan():
     assert np.isnan(est_x)
 
 
+@pytest.mark.parametrize("rest", [-3.0, 0.0, 3.0])
+def test_estimate_decay_zero_amplitude_is_nan(rest):
+    # BUG-52: peak and baseline at the same value leave nothing to decay from.
+    est_y, est_x = estimate_decay(np.array([0.0, rest, rest / 2, 0.0]))
+    assert np.isnan(est_y)
+    assert np.isnan(est_x)
+
+
 def test_estimate_decay_empty_array_raises():
     # Empty arrays raise on the max() reduction; there is no NaN branch
     # for them (the old dead else was removed in C8c).

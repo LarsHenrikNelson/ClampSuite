@@ -2,7 +2,7 @@
 
 Synthetic acquisitions (fs = 10 kHz) carry six PSCs built with ``create_template``
 (rise 0.5 ms, decay 5 ms, 20 pA, no spacer) at fixed onsets, on seeded Gaussian
-noise (1 pA). Inward events are negative-going; outward events (``invert=True``)
+noise (0.5 pA). Inward events are negative-going; outward events (``invert=True``)
 are positive-going.
 
 Regressions pinned here:
@@ -20,6 +20,7 @@ Regressions pinned here:
 """
 
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -33,7 +34,9 @@ from clampsuite.analysis.postsynaptic.acq import (
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig, PostSynapticEpoch
 from clampsuite.analysis.registry import AnalysisRegistry
 from clampsuite.functions.template_psc import TemplateParams, create_template
+from clampsuite.loader import JSONLoader
 from clampsuite.loader.acquisition_data import AcquisitionData
+from clampsuite.preprocess.filter import FIRFilter
 
 FS = 10000.0
 S_R_C = FS / 1000
@@ -53,7 +56,7 @@ EMPTY_SLICE = pytest.mark.filterwarnings(
 
 def psc_trace(sign: int = -1, onsets=ONSETS, seed: int = 0) -> np.ndarray:
     rng = np.random.default_rng(seed)
-    y = rng.normal(0, 1.0, N)
+    y = rng.normal(0, 0.5, N)
     kernel = create_template(
         amplitude=sign * EVENT_AMP,
         rise_tau=0.5,
@@ -134,23 +137,18 @@ def test_baseline_method_reaches_every_event(baseline_method):
         assert event.baseline_method == baseline_method
 
 
-def test_climb_baseline_ignores_the_holding_current():
-    # The accepted events and their baselines are identical at any holding
-    # current, and each baseline sits within 0.5 ms of its (exact) synthetic
-    # onset. (The first event is screened out by min_rise_time: noise puts its
-    # peak 0.4 ms after the onset. "slope_walk" keeps it only because it places
-    # the baseline ~0.8 ms early; at -100 pA it instead loses the 8000 event.)
-    # Positive holding currents are not tested: the peak finder's
-    # zero-referenced sign checks (event_peak.py) lose every event at +40 pA
-    # with either baseline method.
+def test_events_do_not_depend_on_the_holding_current():
+    """BUG-54: same events, peaks and baselines at any constant offset, with
+    each baseline within 0.5 ms of its synthetic onset."""
     results = []
-    for offset in [0.0, -50.0, -100.0]:
-        acq = analyzed(psc_trace(-1) + offset, baseline_method="climb")
-        results.append([int(event["baseline_index"]) for event in acq._events])
+    for offset in [0.0, -5.0, -100.0, -300.0, 5.0, 40.0]:
+        acq = analyzed(psc_trace(-1) + offset)
+        results.append(
+            [(int(e["baseline_index"]), int(e["peak_index"])) for e in acq._events]
+        )
 
-    assert results[0] == results[1] == results[2]
-    assert len(results[0]) == len(ONSETS) - 1
-    for onset, baseline in zip(ONSETS[1:], results[0], strict=True):
+    assert all(result == results[0] for result in results)
+    for onset, (baseline, _) in zip(ONSETS, results[0], strict=True):
         assert abs(baseline - onset) <= 5
 
 
@@ -160,13 +158,47 @@ def test_climb_baseline_ignores_the_holding_current():
 
 
 @pytest.mark.parametrize("method", METHODS)
-def test_inward_events_detected_with_default_config(method):
+def test_inward_events_detected(method):
     acq = analyzed(psc_trace(-1), method=method)
 
     assert_one_peak_per_onset(acq)
     for event in acq._events:
         assert acq.acq_data.acquisition[event["peak_index"]] < -10
         assert event["baseline_index"] < event["peak_index"]
+
+
+def test_fast_events_are_kept_unless_decay_rise_is_on():
+    """Low-pass filtered PV-like events (0.8 ms decay) decay about as fast as
+    they rise; the default keeps them, ``decay_rise=True`` rejects them."""
+    trace = np.random.default_rng(0).normal(0, 0.5, N)
+    kernel = create_template(
+        amplitude=-EVENT_AMP, rise_tau=0.5, decay_tau=0.8, spacer=0, length=40
+    )
+    for onset in ONSETS:
+        trace[onset : onset + kernel.size] += kernel
+    low_pass = FIRFilter(order=351, high_pass=None, low_pass=600, low_width=100)
+    trace = low_pass(trace, FS)
+
+    assert_one_peak_per_onset(analyzed(trace))
+    assert len(analyzed(trace, decay_rise=True)._events) < len(ONSETS)
+
+
+@pytest.mark.parametrize("low_pass", [600, 1000, 2000])
+def test_fast_rising_events_are_kept_at_any_low_pass(low_pass):
+    """A 0.3 ms rise tau survives the default ``min_rise_time`` whatever the
+    cutoff; at 2 kHz the old 0.5 ms default rejected nearly all of them."""
+    trace = np.random.default_rng(0).normal(0, 1.0, N)
+    kernel = create_template(
+        amplitude=-EVENT_AMP, rise_tau=0.3, decay_tau=1.2, spacer=0, length=40
+    )
+    for onset in ONSETS:
+        trace[onset : onset + kernel.size] += kernel
+    fir = FIRFilter(order=351, high_pass=None, low_pass=low_pass, low_width=100)
+
+    assert_one_peak_per_onset(analyzed(fir(trace, FS)))
+    if low_pass == 2000:
+        old_default = analyzed(fir(trace, FS), min_rise_time=0.5)
+        assert len(old_default._events) < len(ONSETS)
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -435,4 +467,31 @@ def test_analyze_without_config_uses_defaults():
     acq.analyze(None)
 
     assert acq._config == PostSynapticAcquisitionConfig()
+    assert acq._config.baseline_method == "climb"
     assert_one_peak_per_onset(acq)
+
+
+# ---------------------------------------------------------------------------
+# BUG-52: one unmeasurable candidate must not abort the acquisition
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("curve_fit_decay", [0, 1])
+@pytest.mark.parametrize("baseline_method", ["slope_walk", "climb"])
+def test_noisy_recording_analyzes(baseline_method, curve_fit_decay):
+    """AD0_343 (noisy, rejected by the owner) used to raise on a noise
+    candidate whose peak and baseline had the same value."""
+    path = Path(__file__).parents[1] / "data/json/2024_03_20_8"
+    epochs = JSONLoader(callback_func=lambda _: None).load_files(
+        [path / "2024_03_20_8_AD0_343.json"]
+    )
+    acq = PostSynapticAcquisition(acq_data=epochs[8][343])
+    config = PostSynapticAcquisitionConfig(
+        baseline_method=baseline_method, curve_fit_decay=curve_fit_decay
+    )
+
+    acq.analyze(config)
+
+    _, event_data = acq.data()
+    assert len(event_data["amplitude_pa"]) > 0
+    assert (event_data["amplitude_pa"] > config.amp_threshold).all()

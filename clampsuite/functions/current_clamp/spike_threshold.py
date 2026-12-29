@@ -91,6 +91,8 @@ def piecewise_threshold(
     of the <10% baseline fit and 10-90% upstroke fit on dV/dt.
 
     Returns a float representing the sub-sample threshold index.
+    Falls back to the last sample below 10% of the peak dV/dt when the lines
+    are parallel or cross outside the window start to dV/dt peak range.
     """
     dv_seg = derivatives["dv"][start:end]
     peak_idx = dv_seg.argmax()
@@ -132,6 +134,10 @@ def piecewise_threshold(
         return float(start + idx_10)
 
     x_intersect = (c1 - c2) / (m2 - m1)
+    # Similar slopes can put the crossing before the window or past the
+    # upstroke, where it is not a threshold.
+    if not 0 <= x_intersect <= peak_idx:
+        return float(start + idx_10)
 
     return float(start + x_intersect)
 

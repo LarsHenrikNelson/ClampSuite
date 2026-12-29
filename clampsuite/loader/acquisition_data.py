@@ -42,6 +42,42 @@ class PulseSegment:
         return self.start + self.duration
 
 
+def build_pulse_segments(
+    amp: float,
+    delay: float,
+    width: float,
+    num_pulses: int,
+    isi: float,
+    trace_ms: float,
+    ramp: bool,
+) -> list[PulseSegment]:
+    """Build the pulse segment list of an acquisition with a regular pulse train.
+
+    Segments are chronological and contiguous. Segment 0 is the
+    baseline before the first pulse, segment 1 is the first pulse and
+    every following odd indexed segment is the next pulse of a pulse
+    train, so paired pulse data has its pulses at segment 1 and
+    segment 3.
+    """
+    seg_type: Literal["step", "ramp"] = "ramp" if ramp else "step"
+    segments = [PulseSegment(0.0, max(delay, 0.0), 0.0, "step")]
+    for k in range(num_pulses):
+        pulse_start = max(delay + k * isi, 0.0)
+        pulse_end = min(pulse_start + width, trace_ms)
+        segments.append(
+            PulseSegment(pulse_start, max(pulse_end - pulse_start, 0.0), amp, seg_type)
+        )
+        if k < num_pulses - 1:
+            gap_end = max(delay + (k + 1) * isi, pulse_end)
+            segments.append(
+                PulseSegment(pulse_end, max(gap_end - pulse_end, 0.0), 0.0, "step")
+            )
+    last_end = segments[-1].end
+    if last_end < trace_ms:
+        segments.append(PulseSegment(last_end, trace_ms - last_end, 0.0, "step"))
+    return segments
+
+
 @dataclass
 class AcquisitionData:
     """Raw acquisition data and metadata.

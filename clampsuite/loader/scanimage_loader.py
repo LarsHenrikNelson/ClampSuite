@@ -7,7 +7,7 @@ from typing import Any, ClassVar, Literal
 import numpy as np
 from scipy.io import loadmat, matlab
 
-from .acquisition_data import AcquisitionData, PulseSegment
+from .acquisition_data import AcquisitionData, build_pulse_segments
 from .base_loader import BaseLoader
 
 
@@ -160,44 +160,6 @@ class ScanImageLoader(BaseLoader):
             component = stim_channels[0]
         return component
 
-    def build_pulse_segments(
-        self,
-        amp: float,
-        delay: float,
-        width: float,
-        num_pulses: int,
-        isi: float,
-        trace_ms: float,
-        ramp: bool,
-    ) -> list[PulseSegment]:
-        """Build the pulse segment list for a ScanImage acquisition.
-
-        Segments are chronological and contiguous. Segment 0 is the
-        baseline before the first pulse, segment 1 is the first pulse and
-        every following odd indexed segment is the next pulse of a pulse
-        train, so paired pulse data has its pulses at segment 1 and
-        segment 3.
-        """
-        seg_type: Literal["step", "ramp"] = "ramp" if ramp else "step"
-        segments = [PulseSegment(0.0, max(delay, 0.0), 0.0, "step")]
-        for k in range(num_pulses):
-            pulse_start = max(delay + k * isi, 0.0)
-            pulse_end = min(pulse_start + width, trace_ms)
-            segments.append(
-                PulseSegment(
-                    pulse_start, max(pulse_end - pulse_start, 0.0), amp, seg_type
-                )
-            )
-            if k < num_pulses - 1:
-                gap_end = max(delay + (k + 1) * isi, pulse_end)
-                segments.append(
-                    PulseSegment(pulse_end, max(gap_end - pulse_end, 0.0), 0.0, "step")
-                )
-        last_end = segments[-1].end
-        if last_end < trace_ms:
-            segments.append(PulseSegment(last_end, trace_ms - last_end, 0.0, "step"))
-        return segments
-
     def load_scanimage_file(self, path: str | Path) -> AcquisitionData:
         """
         This function takes pathlib.PurePath object or string as the input.
@@ -214,7 +176,7 @@ class ScanImageLoader(BaseLoader):
         analog_input = matfile1[name]["UserData"]["ai"]
         acq_dict["time_stamp"] = matfile1[name]["timeStamp"]
         acq_dict["_fs"] = int(re.findall(r"inputRate=([0-9]*)", data_string)[0])
-        s_r_c = int(acq_dict["_fs"] / 1000)
+        samples_per_ms = acq_dict["_fs"] / 1000
         trace_ms = acq_dict["array"].size / acq_dict["_fs"] * 1000
 
         acq_dict["pulse_pattern"] = int(
@@ -226,7 +188,7 @@ class ScanImageLoader(BaseLoader):
         )
         num_pulses, isi, _ = self.find_stim_pulse_data(data_string, component)
         width = end - start if end - start > 0 else duration
-        acq_dict["pulse_segments"] = self.build_pulse_segments(
+        acq_dict["pulse_segments"] = build_pulse_segments(
             amp=float(amp),
             delay=float(start),
             width=float(width),
@@ -240,28 +202,12 @@ class ScanImageLoader(BaseLoader):
         rc_amp, rc_start, rc_end, _, _ = self.find_pulse_data(
             data_string, "RCCheck='(.*);'"
         )
-        acq_dict["rc_check_pulse_start_index"] = int(rc_start * s_r_c)
-        acq_dict["rc_check_pulse_end_index"] = int(rc_end * s_r_c)
+        acq_dict["rc_check_pulse_start_index"] = int(round(rc_start * samples_per_ms))
+        acq_dict["rc_check_pulse_end_index"] = int(round(rc_end * samples_per_ms))
         acq_dict["rc_amp"] = float(rc_amp)
         acq_dict["gain"] = 1.0
         acq_dict["offset"] = 0.0
         return AcquisitionData(**acq_dict)
-
-    def set_cycle(self, acquisitions: dict[int, AcquisitionData]):
-        epochs = {i.epoch for i in acquisitions.values()}
-
-        amps = {
-            i.pulse_segments[1].amp if len(i.pulse_segments) > 1 else 0.0
-            for i in acquisitions.values()
-        }
-        cycle_tracker = {key: {i: 1 for i in amps} for key in epochs}
-
-        acq_numbers = sorted(acquisitions.keys())
-        for num in acq_numbers:
-            value = acquisitions[num]
-            amp = value.pulse_segments[1].amp if len(value.pulse_segments) > 1 else 0.0
-            value.cycle = cycle_tracker[value.epoch][amp]
-            cycle_tracker[value.epoch][amp] += 1
 
     def load_files(
         self, file_paths: Sequence[Path | str]

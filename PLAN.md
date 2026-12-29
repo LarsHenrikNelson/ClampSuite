@@ -14,13 +14,13 @@
 |---|---|
 | Package | `clampsuite` (repo: ClampSuite) |
 | Version | `0.1.0` in `clampsuite/__init__.py` (PyPI latest is **0.0.4** — 0.1.0 never published, no collision; README/CHANGELOG still stale — CHUNK-10; versioning decision 2026-12-01) |
-| Architecture | 3 tiers: `functions/` (pure computation) → class tier (`loader/`, `preprocess/`, `analysis/`, `manager/`, `output/`) → `gui/` (PySide6) |
+| Architecture | 3 tiers: `functions/` (pure computation) → class tier (`loader/`, `preprocess/`, `analysis/`, `manager/`, `output/`). The GUI is a separate package, `clampsuitegui` (`../clampsuitegui`, since C9a) |
 | Registries | `AnalysisRegistry` (`clampsuite/analysis/registry.py`), `PreprocessorRegistry` (`clampsuite/preprocess/base.py`) — dataclass-config driven, keys like `"current_clamp"`, `"chirp"` |
 | Loaders | `ScanImageLoader` (.mat), `JSONLoader` (.json), `ABFLoader` (.abf via neo) |
 | Data container | `AcquisitionData` + `PulseSegment` (`clampsuite/loader/acquisition_data.py`) |
 | Toolchain | **uv only** (`uv run ...`); `pyproject.toml` is the single source of truth |
 | Python | `>=3.11` (dev env 3.14.1); numpy pinned `<2.4` |
-| Test data | Committed ABF fixtures in `tests/data/abf/` and legacy JSON in `tests/data/json/` (offline); ScanImage + JSON corpora from GIN (marker `network`). **GIN unreachable since 2026-12-17** (site-wide 403) — the data host may change; see the open item under C9 |
+| Test data | Committed ABF fixtures in `tests/data/abf/` and legacy JSON in `tests/data/json/` (offline); ScanImage and `CS_JSON` corpora from GIN (marker `network`; `CS_JSON/msn_current_clamp`, `CS_JSON/msn_epsc`) |
 | Branches | `dev_ref` = ACTIVE dev. `develop` (+95 vs main, 190 behind dev_ref) and `dev_alt` are STALE — removed in CHUNK-10 |
 
 **Recorded baseline (2026-11-30, pre-CHUNK-0):** `pytest -m "not network"` →
@@ -30,18 +30,15 @@
 
 1. **One chunk per session.** Only the first non-✅ chunk on the board (respect its deps).
 2. A chunk is DONE only when every command in its **Done when** section passes.
-3. Never edit, test, lint, or type-check the **frozen zones** (below) unless a chunk says so.
+3. No frozen zones are left in this repo (C9a); every file under `clampsuite/` is linted, type-checked and covered.
 4. No `pip install`, no conda, no new dep files. Everything through `uv` / `pyproject.toml`.
 5. Docs (Sphinx) are OUT OF SCOPE except where a chunk explicitly says otherwise.
 6. When done: set status ✅ with date, append a Session-log entry, commit on `dev_ref`
    (`refactor/CHUNK-N: ...`, `test/CHUNK-N: ...`, `chore/CHUNK-N: ...`).
 
 ### Frozen zones
-| Zone | Path | Why |
-|---|---|---|
-| GUI (untested by decree) | `clampsuite/gui/**`, `clampsuite/__main__.py`, `clampsuite/resources.py` | Forms generate from new config classes but analysis-runner is mid-migration; do NOT test/refactor |
-| Legacy per-acq classes | `clampsuite/acq/**` | Only kept for GUI compatibility |
-| Legacy final analysis | `clampsuite/final_analysis/**` | GUI-era, depends on old `acq` API |
+
+None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to `clampsuitegui`; mentions of frozen zones in older specs and log entries are history.
 
 ## 3. Decision log (do not re-litigate)
 
@@ -71,9 +68,19 @@
 | 2026-12-17 | PSC event baseline: the original finder stays as `baseline_method="slope_walk"` (default) and a new `"climb"` finder (`find_baseline_climb`) is added beside it; `PostSynapticAcquisitionConfig.baseline_method` switches between them | Owner request: keep both and compare on real data before choosing. Review found `find_baseline` mixes frames (35% threshold from the raw peak, so the result depends on the holding current) and flips on a zero-referenced sign test; climb is peak-relative. A first "steepest chord" candidate was **rejected** on real mEPSCs (owner-reported, confirmed on `msn_mepsc`): filtered events have a rounded pre-event hump and a near-linear drop, so the steepest chord from the peak lands at the knee ~1/3 down the rise. Owner ground truth: the baseline is the top of the pre-event hump — when there is no clear max, keep climbing. Which one becomes the default (or whether `slope_walk` is fixed or retired) is an open owner decision |
 | 2026-12-17 | Spontaneous (loose-patch) spike detection: the minimum trough width is a ms config field (`min_width`, default **0.5 ms**) instead of a hard-coded 10 samples, and the peak-to-peak gate is offset-free (`prominence × threshold × MAD`) | Owner decisions during C8h. 0.5 ms equals the old behavior at 20 kHz; 10 kHz recordings now accept narrower troughs (was 1 ms), 50 kHz recordings are stricter (was 0.2 ms). The old gate (`prominence × height`) included the trace median, so −100 pA holding found no spikes and a positive offset disabled the gate; the new gate is identical at 0 pA |
 | 2026-12-17 | JSON is **read-only legacy**: ClampSuite keeps loading old JSON files (so hand-curated mini/spontaneous events can still be opened) but no longer writes them; C8i is rescoped from a save→load round-trip to a legacy import. A new native format comes in C12 (design open; HDF5 the leading candidate, raw data duplicated in the file) | Owner decision. JSON files are too large (text floats, ~20 bytes/sample: a 20 000-sample current-clamp sweep is ~400 KB). A pointer to the source recording is unreliable because data is often loaded from external drives whose paths change |
+| 2026-12-19 | The legacy JSON import brings in only what means the same in the old and new analysis: the raw recording + metadata (`AcquisitionData`), rejected acquisitions, and the **sample positions** of kept PSC events (`final_events`, peaks, deleted count). The old per-event measurements (`saved_events_dict` amplitudes, taus, rise times…) and the flat old settings (`tmp_*`, `sensitivity`…) are **not** imported; the legacy key fixes (`peak_x`×10, `sample_rate_correction`, `oepsc` defaults) are dropped (no real file needs them) | Owner, during C8i: the module is being deprecated and the old analysis's sample/ms conventions are what the refactor fixed, so translating old measurements would carry the confusion over. The new analysis re-measures events with its own definitions; feeding the kept positions into `PostSynapticAcquisition` (measure these events instead of re-detecting) is a follow-up, not part of C8i |
+| 2026-12-19 | Measuring PSCs at given event positions (curated events) is **format-independent** and lands before C12 as chunk **C8k**; given events **skip screening** (amplitude/rise/decay/spacing criteria) | Owner. Any persistence format stores curated events as sample positions and re-measures them on reopen (C12: derived values are not stored), so the measuring path serves both the legacy JSON import and C12. Hand-kept events were accepted by a human; re-screening could silently drop them. Restoring a whole session (data + preprocessing + configs + curation) stays C12's design |
+| 2026-12-19 | `write_atf` writes every column (time and signals) with 10 significant digits (`%.9e`), and the header declares exactly the columns written (time + signals) | Owner decisions during C8j (BUG-51). 6 digits repeated time stamps in long recordings; the owner chose the higher precision for the data columns too (files ~40 % larger). The extra declared column had been there since the original writer |
+| 2026-12-19 | `write_atf(data, fs, path)`: one required path (`.atf` appended when the name does not end in it); a 2-D array with more columns than rows is written as given with a `UserWarning` (likely transposed); column titles stay empty `""` | Owner, after C8j. The filename + path pair (directory vs file decided by the suffix, cwd defaults) was ambiguous; `write_atf` was never released, so no deprecation. Clampex reads column 0 as time and ignores the titles (owner) |
 | 2026-12-17 | `adaptation_index` = first ISI / second ISI, and it is not reported for spontaneous spikes | Owner fix after C8h: it divided the first two spike *times*, so it depended on when the recording started; the owner does not remember its source. Early adaptation over the first three spikes is a current-clamp (evoked train) measure, not meaningful for spontaneous firing. `divisor_sfa`, `ai_sfa`, `local_sfa` and CV stay in both analyses |
-
-
+| 2026-12-26 | The GUI stays in Python (PySide6 + pyqtgraph); no Tauri/Rust rewrite (**owner agreed, provided the G1 performance budget is met**). Plotting is rebuilt around one decimating trace component | Measured (§6 "GUI rebuild"): the lag comes from how the old GUI uses pyqtgraph, not from Python. A prototype redraws a region drag in ~11–16 ms versus ~56–67 ms today (10 s at 10 kHz, 50 events), and stays there at 60 s, where the old design takes ~330–410 ms. A Rust front end would still need Python for the analysis, plus an IPC layer and a second language. Revisit only if the G1 budget is missed |
+| 2026-12-26 | v0.1.0 of core ships without waiting for the GUI, which becomes its own package (**owner confirmed**). C9a moved the old GUI as is (done 2026-12-26). **PROPOSED:** the new repo rebuilds it view by view (G1–G6) instead of repairing it | The old GUI opens but cannot load a file: `QExpManager` never initializes `ExpManager`, and 16 of the 21 manager attributes it uses no longer exist. Nothing that works is lost by releasing core first |
+| 2026-12-26 | Hand curation of **PSC events** lives in core (chunk C8l), not in the GUI, and lands before the v0.1.0 tag (**owner approved**) | Scripts, the GUI and C12 all need the same edits. The GUI pins `clampsuite>=0.1,<0.2`, so the API it depends on should be in 0.1.0 |
+| 2026-12-26 | No manual event editing for **current clamp**: no hand-set thresholds, no hand-added spikes (owner) | Threshold methods are more deterministic than hand edits (the owner rates the piecewise method best so far), and detection settings plus the much better SNR than PSCs make missed spikes rare. To change a result, change the settings and re-analyze |
+| 2026-12-26 | The default spike `threshold_method` is `"piecewise"` (was `"third_derivative"`) | Owner: best method tested so far. On the three committed ABF files (653 spikes) both ran without errors; later spikes' threshold SD was lower with piecewise in every file (3.2 vs 4.5, 3.7 vs 6.2, 1.5 vs 4.6 mV) and it avoided a threshold placed 39.5 ms before its peak. Default results change: medians move 0.1–4.1 mV more negative. This measures consistency, not accuracy (no hand-marked thresholds to compare with) |
+| 2026-12-26 | PSC defaults: `baseline_method="climb"` (was `"slope_walk"`); the peak finder measures heights from the highest pre-peak point and takes the event direction only from `invert` | Owner approved. Measurements must not depend on the holding current; low-pass filtering stays the user's preprocessing choice. Consequence: an outward event analyzed with `invert=False` is no longer picked up by accident. |
+| 2026-12-26 | PSC `decay_rise` is off by default (was on) | Owner: it is turned off for PV neurons, whose events are very fast, and is mainly useful for cells with slow events and membrane noise (pyramidal, MSN). A missed event is harder to notice than an extra one. Trade-off on AD0_343/344 (filtered): 19 → 33 and 18 → 32 events; of the 15 hand-kept events in 344, 11 → 13 are found |
+| 2026-12-26 | PSC `min_rise_time` default is 0.3 ms (was 0.5) | Owner approved. 0.5 was tuned to `slope_walk`'s early baseline; with `climb` it rejected fast events above a ~1 kHz low-pass. The lab's usual low-pass is **600 Hz** (most consistent results), where the change has no effect on AD0_343/344 (33 and 32 events either way) |
 
 ## 4. Command reference
 
@@ -83,7 +90,7 @@
 | Real-data tests (GIN download) | `uv run pytest -m network` |
 | Lint | `uv run ruff check .` |
 | Format check | `uv run ruff format --check .` |
-| Type check | `uv run ty check` (frozen zones excluded via `[tool.ty]`; config added in C6) |
+| Type check | `uv run ty check` |
 | Sync env | `uv sync --group dev` |
 
 ## 5. Chunk status board
@@ -108,11 +115,15 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8f | Tests: analysis/chirp | C2–C4 | ✅ 2026-12-17 |
 | C8g | Tests: analysis/postsynaptic | C2–C4 | ✅ 2026-12-17 |
 | C8h | Tests: analysis/spontaneous_spikes | C2–C4 | ✅ 2026-12-17 |
-| C8i | Legacy JSON import (read-only) + tests; scanimage audit | C4 | ☐ |
-| C8j | Tests: output/write_to_atf | — | ☐ |
+| C8i | Legacy JSON import (read-only) + tests; scanimage audit | C4 | ✅ 2026-12-19 |
+| C8j | Tests: output/write_to_atf | — | ✅ 2026-12-19 |
+| C8k-0 | Fix BUG-52 (PSC analysis crash on AD0_343) | C8g | ✅ 2026-12-26 |
+| C9a | GUI extraction → `clampsuitegui` | C6 | ✅ 2026-12-26 |
+| C8k | PSC analysis at given event positions (curated events) | C8k-0, C8i | ☐ |
+| C8l | Curation API in core: edit PSC events, add/remove spontaneous spikes, reject acquisitions, progress/cancel | C8k | ☐ |
 | C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
-| C9a | GUI extraction → `clampsuitegui` | C6 | ☐ |
-| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8, C9a | ☐ |
+| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a | ☐ |
+| G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
 | C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
 | C11c | PSC joint multi-event fit | C11b | ⏸ optional |
@@ -191,6 +202,42 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
   - Fixtures: **offline** — `tests/data/json/2024_03_20_8/` (committed 2026-12-17; see its README): AD0_343 (rejected via the YAML, 19 events) and AD0_344 (accepted, 15 kept / 5 deleted), unmodified, plus the experiment's YAML and xlsx; tests compare AD0_344's imported events with its rows in the xlsx `Raw data` sheet and check that AD0_343 is rejected. **Network** — the owner is uploading the full folder to GIN under `CS_JSON/` (mEPSC set; name to be confirmed, then added to `URLS` in `tests/data_downloads.py`) for the whole-folder check (all 30 acquisitions → the xlsx's 197 events); `msn_current_clamp` JSON (AD0_1…33) is already there for the current-clamp import. GIN returns HTTP 403 to automated directory listing, so file names must be known.
 - **C8j** `output/write_to_atf.py` round-trip via `tmp_path`.
 
+### C8k-0 — Fix BUG-52: PSC analysis crash (do this first)
+**Goal:** one unmeasurable event can no longer abort a whole acquisition.
+- Reproduce: `PostSynapticAcquisition.analyze()` with default settings on `tests/data/json/2024_03_20_8/2024_03_20_8_AD0_343.json` raises `IndexError` in `estimate_decay` (peak and baseline at the same value).
+- `functions/curve_fit/decay_fit.py::estimate_decay`: return NaN for a zero-amplitude event. Check that the callers cope with a NaN `est_tau_index` (`est_tau`, `curve_fit_decay`, `check_event`), and that screening rejects such an event under default settings.
+- Look at why `slope_walk` puts the baseline at the peak's value on that event; if it is a separate baseline defect, log it rather than widen this chunk.
+- Tests: unit test for the zero-amplitude case, plus AD0_343 analyzed with both baseline methods.
+**Done when:** AD0_343 analyzes with default settings; offline suite green, coverage floor held; `ruff check`, `ruff format --check`, `ty check` exit 0.
+
+### C8k — PSC analysis at given event positions (curated events)
+**Goal:** the postsynaptic analysis can measure a given list of events instead of detecting them, so curated events (legacy JSON now, C12 later) survive a reload. Decision log 2026-12-19.
+- `PostSynapticAcquisition.analyze(config, event_positions=None)`: when positions are given, skip detection (`deconvolve_array`/`template_match`/`find_events`) **and screening** (`check_event`); build one `PostsynapticEvent` per position (start index = the given position, as the old GUI's `_event_pos`), then `find_peak` → `find_baseline` → `estimate_decay` → `curve_fit_decay` as today. Positions too close to the end for `event_length` and duplicate peaks: decide during the chunk (drop with a warning vs raise), keep it explicit. `data()`/epoch tables unchanged.
+- Sample frame: positions are in raw-sample units of `AcquisitionData.acquisition`; when a `Resample` preprocessor changes the rate, scale by `_fs_multiplier` (test it).
+- `PostSynapticEpoch`: accept per-acquisition positions (`{acq_number: positions}`), passed through `analyze()`; acquisitions without an entry are detected as usual.
+- `ExpManager`: a small helper that applies `JSONLoader.curation` — kept-event positions to the PSC epochs, and rejected acquisitions skipped. Keep it thin: the general restore workflow is C12's design.
+- Probe at proposal time (2026-12-19): current `PostsynapticEvent` started at the saved `_event_pos` on the old `final_array` hits the saved peak for **64/66** events of the two JSON sets with identical amplitudes; the 2 misses (AD0_44 @82718, AD0_46 @72927) take a later peak in the 30 ms window — stacked events (C11 territory). Pin this.
+- **Open (owner):** compare only peak positions with the old results (re-measured values follow the *current* preprocessing — default, since the old 600 Hz remez filter is not applied), or also add the equivalent filter and compare amplitudes with the xlsx.
+- Tests: given positions bypass detection and screening (an event that fails screening is kept); empty positions → zero events and `freq_hz` 0; end-of-trace and duplicate handling; resample scaling; inward and outward; the legacy JSON → `ExpManager` → `features()` path on the committed fixture (AD0_343 skipped as rejected, AD0_344 gives 15 events whose peaks match the xlsx); network: the 64/66 pin on the two sets.
+**Done when:** offline suite green, coverage floor held or raised; `ruff check`, `ruff format --check`, `ty check` exit 0.
+
+### C8l — Curation API in core (approved 2026-12-26)
+**Goal:** everything the GUI does to results by hand is a tested core call, so the GUI only displays and forwards clicks.
+- **Design: indices are the only editable state.** `PostsynapticEvent` already derives amplitude, rise time, rise rate and `est_tau()` from `peak_index`/`baseline_index` on request. Only `est_tau_index`/`est_tau_y` and the decay fit are stored results that go stale. Probed 2026-12-26 on AD0_344 (9 events, 100 000 samples): change an index, then re-run `estimate_decay` + `curve_fit_decay`; every value updates, and undoing the edit restores the original numbers. Cost per edit: 0.03 ms without a fit, ~6 ms with a single-exponential fit.
+- `PostsynapticEvent.update(peak_index=None, baseline_index=None)`: one method for both edits. Validates, sets, re-measures. The event remembers its fit type.
+- Validation (all reproduced in the probe): peak == baseline and peak past the window raise obscure errors; peak before baseline silently gives a negative rise time. Raise a clear `ValueError` and leave the event unchanged. A baseline before the window start works and stays allowed.
+- `PostSynapticAcquisition`: `add_event(index)`, `remove_event(event_id)`, `update_event(event_id, ...)`. Adding reuses C8k's measuring path, no screening. An edit refits the previous event as well, because its fit window ends at the next event's baseline. Events stay sorted by position with a stable id, which replaces the old GUI's `sort_index` bookkeeping. Split `analyze()` into detect and measure steps so C8k and editing share the second one.
+- All edits take sample indices; the GUI converts from ms once.
+- **Trace access:** `AcquisitionData.acquisition` re-runs the preprocessors on every read (0.1 ms bare, ~23 ms with one 351-tap FIR filter on 100 000 samples). Events hold the array from `analyze()`, so editing is unaffected, but plot helpers and `data()` read the property. Cache it, invalidated when a preprocessor is added or gain/offset/array change.
+- **Scope:** PSC events first (add, remove, move peak/baseline). Then spontaneous spikes: **add and remove only**. Current clamp gets no manual editing (decision log 2026-12-26). Rejecting whole acquisitions applies to every analysis.
+- `SpontaneousSpikeAcquisition`: `add_spike(index)` (snaps to the trough nearest the click, no threshold screening), `remove_spike(event_id)`. An edit changes `spike_index`, then waveforms and features are re-extracted for all spikes. Needs `find_spikes` split into detection and waveform extraction; decide how to treat a spike too close to the trace edge for a full waveform window.
+- `ExpManager`: reject/restore an acquisition (features skip rejected ones; nothing is deleted), look up an acquisition by number, `clear()`.
+- Analysis progress per acquisition (`callback_func` exists but `analyze()` never calls it) and a way to cancel between acquisitions.
+- Editing marks an epoch's tables stale; `features()` recomputes only stale epochs.
+- Expose what the GUI needs to change settings and re-analyze a single acquisition or epoch, since that is how current-clamp results are corrected.
+- Tests: each edit against the synthetic generators; edit → `features()` reflects it; reject → restore gives identical tables; cancel leaves the manager usable.
+**Done when:** offline suite green, coverage floor held or raised; `ruff check`, `ruff format --check`, `ty check` exit 0.
+
 ### C9 — Port GIN network tests to new classes (optional)
 - Port the old GIN-corpus tests (msn_current_clamp, msn_mepsc, msn_olfp, msn_oepsc, paired_pulse) to the new analysis classes under the existing `network` marker; run as the scheduled CI job from C7.
 **Done when:** `uv run pytest -m network` green for ported tests (network access required).
@@ -204,14 +251,22 @@ Until resolved: `network` tests only run for sets already in `~/.clampsuite`; C9
 ### C9a — GUI extraction → `clampsuitegui`
 **Goal:** core v0.1.0 ships GUI-free; all three frozen zones leave the repo (per 2026-12-01 decision).
 - Create the new repo/package `clampsuitegui` (fresh history; README notes it was extracted from ClampSuite): moves `clampsuite/gui/**` → `clampsuitegui/gui/**`, plus `clampsuite/acq/**`, `clampsuite/final_analysis/**`, `clampsuite/__main__.py`, `clampsuite/resources.py`, `icons/`, `resources.qrc` (re-generate `resources.py` there). Own entry point `clampsuitegui = clampsuitegui.__main__:main`; deps `clampsuite>=0.1.0,<0.2`, PySide6, pyqtgraph (+ core deps arrive transitively); version starts at `0.1.0` in lockstep with core. Its own minimal CI: ruff + an import smoke test with `QT_QPA_PLATFORM=offscreen`.
+- **Amended 2026-12-26 (proposed):** move the code as is, with only import paths changed (`from ...manager` → `from clampsuite.manager`). It cannot load data today and is not repaired here. Create the repo beside this one (`../clampsuitegui`); during development it uses core through `[tool.uv.sources] clampsuite = { path = "../ClampSuite", editable = true }`, with the PyPI pin restored at G6. CI must check out both repos until 0.1.0 is on PyPI. Creating the GitHub remote is the owner's step.
+- `functions/startup.py` (`check_dir`, `startup_function`) is used only by the GUI and `__main__.py`: move it as well. `pyyaml` stays in core (`json_loader.py`). `xlsxwriter`/`openpyxl` have no direct import left in core after the move: check pandas usage before dropping either.
+- The G1–G6 specs below move to a PLAN.md in the new repo, along with the frozen-zone history that concerns the GUI. That repo **is** tested; the "GUI is never tested" row covers only the old code.
+- Verify the new repo has a complete, importable copy before deleting anything here.
 - Core `pyproject.toml`: drop `PySide6` + `pyqtgraph` from `dependencies`; delete `[project.gui-scripts]`; `uv lock`.
 - Core config cleanup: remove `clampsuite/gui/**`, `clampsuite/__main__.py`, `clampsuite/resources.py`, `clampsuite/acq/**`, `clampsuite/final_analysis/**` from `[tool.ruff] extend-exclude`, `[tool.ty.src] exclude`, and `[tool.coverage.run] omit` (keep the `script_example` exclusions until C10 rewrites them).
 - Delete the moved files from this repo. Verify `uv run python -c "import clampsuite"`, the full offline suite, ruff, and ty are still green — the gates now cover MORE code (former frozen zones are gone, not excluded), so a red gate means real fallout, which must be fixed.
 - The C0–C8j test suite is untouched: no chunk ever imported the frozen zones.
 **Done when:** offline suite green; `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check` exit 0; `uv run python -c "import clampsuite"` ok; the `clampsuitegui` package imports with `QT_QPA_PLATFORM=offscreen` in its own venv.
 
+### GUI rebuild — G1–G6
+
+Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at C9a.
+
 ### C10 — Release hygiene
-- Author `CHANGELOG.md` 0.1.0 incl. **Breaking changes** (ExpManager API, filters→Preprocessors, acq classes→analysis classes, GUI → separate `clampsuitegui` package; `python -m clampsuite` gone); fold the never-released 0.0.5 section into 0.1.0. Sync version strings to `0.1.0` everywhere (BUG-10 resolution) — this is the first release after published 0.0.4 (2024-03).
+- Author `CHANGELOG.md` 0.1.0 incl. **Breaking changes** (ExpManager API, filters→Preprocessors, acq classes→analysis classes, GUI → separate `clampsuitegui` package; `python -m clampsuite` gone; `openpyxl`/`xlsxwriter` no longer installed with core, so `DataFrame.to_excel` needs one of them installed separately); fold the never-released 0.0.5 section into 0.1.0. Sync version strings to `0.1.0` everywhere (BUG-10 resolution) — this is the first release after published 0.0.4 (2024-03).
 - Sync version strings: fix `docs/source/conf.py` double `release` assignment; minimal README refresh (version, uv quickstart, branch; remove the `python -m clampsuite` install/run line — the GUI lives in `clampsuitegui` after C9a); rewrite `script_example.py` to the Registry API.
 - Branches: retire `develop` + `dev_alt`; merge `dev_ref`→`main`; tag `v0.1.0`.
 - Packaging sanity: `uv build`; install the wheel in a fresh venv; run the offline suite against it.
@@ -241,12 +296,28 @@ Until resolved: `network` tests only run for sets already in `~/.clampsuite`; C9
 **Done when:** same gates; cluster fits recover generator parameters on synthetic clusters and beat C11b on them.
 
 ### C12 — Native persistence format (design first)
-**Status:** design open — the owner has not chosen a format. Do not start implementation until the decisions below are recorded in the decision log.
+**Status:** design open — the owner has not chosen a format. First step: the **NWB prototype (C12-proto, below)**. Do not start implementation until the decisions below are recorded in the decision log.
 **Goal:** save and reopen an experiment (raw data + preprocessing + analysis configs + hand curation) in a compact binary file that replaces JSON.
 - **Leaning (owner, 2026-12-17):** a self-contained file that **duplicates the raw data** (GraphPad-style project file), because recordings are often loaded from external drives whose paths change, so a pointer to the source file is not reliable. The owner already does this for in vivo PL2 data; patch-clamp files are much smaller, so duplication costs little.
-- **Candidate:** plain HDF5 via `h5py` (already the `data` optional extra), with a `schema_version` attribute and compressed (gzip/lzf) datasets. NWB stays an option, possibly as a later *export* for sharing (DANDI) rather than the working format: heavy deps (pynwb/hdmf), required metadata, and curated event tables would need custom tables or an ndx extension.
+- **Candidates (owner 2026-12-19: leaning NWB for its community support; NWB *is* HDF5 with a community schema, so the question is NWB schema vs our own layout):** plain HDF5 via `h5py` (already the `data` optional extra), with a `schema_version` attribute and compressed (gzip/lzf) datasets. NWB stays an option, possibly as a later *export* for sharing (DANDI) rather than the working format: heavy deps (pynwb/hdmf), required metadata, and curated event tables would need custom tables or an ndx extension.
 - **Store:** raw traces + acquisition metadata; preprocessing and analysis configs (dataclasses); human decisions (accepted/rejected acquisitions, kept/removed/added events, manual overrides). **Do not store** anything that can be recomputed from these (filtered traces, per-event waveforms, derived tables), unless reopening needs it to be fast — decide case by case.
-- **Open questions for the owner:** HDF5 vs NWB vs other (e.g. zarr); whether to also keep the source path + hash as provenance; one file per experiment vs per epoch; whether C12 gates the v0.1.0 tag.
+- **C12-proto — NWB prototype (first design step; scratch code, not shipped):** answer the NWB-vs-plain-HDF5 question with a working file instead of argument. Feasibility checked 2026-12-19 in a throwaway env (`uv run --no-project --with pynwb`, nothing added to `pyproject.toml`): pynwb 4.2.0 / hdmf 6.3.0 / h5py 3.16 install on Python 3.14 with numpy 2.3.5 (~14 packages). `VoltageClampSeries`/`CurrentClampSeries` take `data` + `conversion` + `offset` (= `array`·`gain` + `offset`, so ABF int16 counts store natively) and `sweep_number`; icephys tables (`IntracellularRecordingsTable`, `SimultaneousRecordingsTable`, `SequentialRecordingsTable`, `RepetitionsTable`, `ExperimentalConditionsTable`) can group sweeps into epochs/cycles.
+  - Build: one committed ABF fixture (all sweeps, with stimulus series from `pulse_segments`) **plus** the legacy JSON fixture `2024_03_20_8` (AD0_343 rejected, AD0_344's 15 kept-event positions) → one NWB file per experiment. ClampSuite state (rejected acquisitions, kept events, analysis configs, source-file provenance: SHA-256, name, size, original path, mtime, ABF full 16-byte GUID, `rec_datetime`, protocol path, sweep index) in a `clampsuite` processing module of generic `DynamicTable`s — no ndx extension in the prototype.
+  - Exercise: reopen → rebuild `AcquisitionData` and compare **bit-identical** with the loader output (dtype, gain, offset, segments); change the curation twice (remove an event, add one, un-reject AD0_343) and save each time; append a second protocol run to the same file.
+  - Measure and report: (1) can curation be edited **without rewriting the raw data** (append mode / replacing the `clampsuite` module), or must the whole file be rewritten; (2) file size vs plain HDF5 with the same compression (plain gzip, no shuffle); (3) the required metadata ClampSuite would have to invent or ask for (identifier, tz-aware `session_start_time`, `Device`, `IntracellularElectrode`, DANDI `Subject`); (4) whether configs and provenance fit cleanly in `DynamicTable`s or call for an extension; (5) does `pynwb` validation pass, and does the file open in NWB Widgets / with `pynwb` alone (no ClampSuite).
+  - Outcome options for the owner: NWB as the working format; or plain HDF5 working format + NWB *export* (the fallback if editing is painful); record the choice in the decision log, then write C12's real spec and **Done when**.
+  - **Done when:** a short written report in the session log answering (1)–(5) with numbers, prototype script kept outside the package (e.g. an untracked `scratch/` folder), and no change to `pyproject.toml` dependencies.
+- **Raw data storage (measured 2026-12-19, proposal, not yet decided):** store `AcquisitionData.array` exactly as the loader produced it — ABF: int16 ADC counts (the ABF loader already keeps them; `gain` ≈ 0.0305 + `offset` scale them); ScanImage: float64 — plus `gain`, `offset`, `units`, so reopening rebuilds an identical `AcquisitionData`. Do **not** convert ScanImage data to int16: its values are 16-bit counts × a step (0.0329 mV current clamp, 0.658 pA voltage clamp, within 2.5e-4 of a step), but int16 is not bit-identical (round-trip error ~3e-6) and saves little after compression. Use plain gzip **without** HDF5's shuffle filter (shuffle made float64 compress ~4× worse). Sizes per acquisition (zlib level 4 standing in for gzip): mEPSC 103 000 samples — JSON ~4 MB, float64 805 KB, **float64+gzip 101 KB**, int16+gzip 69 KB; current clamp 20 000 samples — JSON ~400 KB, float64 156 KB, **float64+gzip 19 KB**, int16+gzip 11 KB. A 30-acquisition mEPSC experiment ≈ 3 MB with raw data (≈ 120 MB as JSON).
+- **Provenance — pointing back to the source (owner requirement 2026-12-19):** because the raw data is copied, every stored acquisition must say where it came from. Per source file: SHA-256 of the file (the only identifier that works for every format and survives moves/renames — the primary key for "is this the same recording"), file name, size, the original path at import time (informational only; drives and paths change), file modification time, and the loader name + ClampSuite version. Format-specific identifiers where the file has them:
+  - ABF: the file GUID (`FileGUID` — neo exposes only a 32-bit integer, e.g. `3241762289`, but the ABF2 GUID is 16 bytes: read the full value from the header directly), recording start `rec_datetime` (from `uFileStartDate` + `uFileStartTimeMS`, ms resolution), `sProtocolPath`, `nDigitizerType` (a digitizer *model* code, e.g. 6 — not a unique device ID; ABF stores no device serial), `uCreatorVersion`, and the sweep index within the file.
+  - ScanImage `.mat`: `timeStamp` and the acquisition name (`AD0_61`) only — the header's `state.files.fullFileName` is empty and there is no device ID, so the file hash carries the identity.
+  - Legacy JSON imports: hash of the JSON, plus its `time_stamp`/`name`/`version`.
+- **File granularity — owner leaning (2026-12-19): one file per experiment (= one cell), at minimum one per epoch.** Owner workflow: each cell's recordings in their own folder, and only the file names written in the lab notebook (reconciling notebook and data is deliberate). Many users instead save a whole day (several cells) in one folder. Consequences for the design:
+  - The experiment is what the user loads into one `ExpManager` session, **not** inferred from the folder — a day folder may hold several cells. One file holds several epochs; epoch ids and acquisition numbers must stay stable across save/reopen.
+  - Source granularity differs by format: ScanImage writes one `.mat` per acquisition; Clampex writes one `.abf` per protocol run holding many sweeps (the committed fixtures hold 27, 6 and 27 sweeps, episodic mode 5). So provenance is a per-source-file table (hash, name, …) and each acquisition points to its source file **plus sweep index**.
+  - Keep the original **file name** prominent and searchable (it is what the notebook references), separate from the full path.
+  - Adding acquisitions to an existing experiment later (another protocol run on the same cell) should append, not rewrite (HDF5 supports this).
+- **Open questions for the owner:** HDF5 vs NWB vs other (e.g. zarr); the raw-storage and provenance proposals above; confirm one file per experiment; whether C12 gates the v0.1.0 tag.
 **Done when:** (to be written once the design is decided) at minimum a save→load round-trip test that reproduces analysis results and curation exactly, plus a legacy-JSON→new-format conversion test using C8i's fixtures.
 
 ## 7. Bug & findings ledger (2026-11-30 audit — cite IDs, don't re-audit)
@@ -309,13 +380,96 @@ Until resolved: `network` tests only run for sets already in `~/.clampsuite`; C9
 
 | BUG-49 | `functions/current_clamp/spike_adaptation.py::adaptation_index` (+ `ai_sfa` docstring) | Computed `t_0 / t_1` of the absolute spike times instead of an interval ratio: the current-clamp `adaptation` column depended on the pulse timing (0.6 on the uniform SPIKES4 synthetic, which should read 1). Owner fixed it to `ISI_1 / ISI_2` and removed it from the spontaneous-spike output. `ai_sfa`'s docstring had the sign backwards (positive = ISIs lengthen = slowing down, as in IPFX; the code was right). All five adaptation functions now have docstrings | Owner fix 2026-12-17 (after C8h) |
 
+| BUG-50 | `loader/json_loader.py`, `functions/load_functions.py`, `loader/scanimage_loader.py` | (a) `JSONLoader.load_files` returned raw dicts keyed by acquisition, so `ExpManager` could not hand loaded JSON to any analysis (the C6 `incompatible-method-override` ignore); (b) `NumpyDecoder.default` was dead (decoders have no `default`; its fallback raised AttributeError if reached) and the decoder/legacy loader existed twice; (c) the JSON *encoder* existed twice in core with no core caller; (d) `ScanImageLoader` built RC indices with `int(fs/1000)` samples per ms, wrong at sample rates that are not a whole kHz (e.g. 2.5 kHz → 2); identical at whole-kHz rates (network pins unchanged), the non-integer case is unpinned (no such recording) | C8i |
+
+| BUG-51 | `output/write_to_atf.py` | (a) `_atf_header` took the column count from the array that already holds the time column and added 1, so every file declared one column more than it had (time + 1 signal → `0\t3` and three `""` titles over two data columns; also 5 stray spaces after the count); (b) values were written with `%.5e` (6 significant digits), so time stamps repeated past 10 s at 20 kHz (100 000 duplicate stamps in a 20 s file) and past 100 s at 10 kHz. Both fixed per owner; data values round-tripped within ~5e-5 on ±100 pA before the fix | C8j |
+| BUG-52 | `functions/curve_fit/decay_fit.py::estimate_decay` | **Fixed 2026-12-26.** `PostSynapticAcquisition.analyze()` with default settings raises `IndexError` on the committed fixture AD0_343 (a rejected recording): when the first sample is already within 25 % of itself, i.e. zero after baseline subtraction (peak and baseline at the same value), `decay_y` is empty. One bad event aborts the whole acquisition. `climb` and `template_match` do not hit it on this file. Now returns NaN and the event is rejected by the amplitude criterion | C8k-0 |
+| BUG-53 | `functions/current_clamp/spike_threshold.py::piecewise_threshold` | **Fixed 2026-12-26.** The crossing of the two fitted lines was not limited to the window, so similar slopes could return an index before the window or past the dV/dt peak (91 of 20 000 random stress traces, worst 538 samples early; none on 723 synthetic noisy spikes). Such a crossing now falls back to the last sample below 10 % of the peak dV/dt | out-of-band |
+| BUG-54 | `functions/mspsc/event_peak.py`; `event_baseline.py::find_baseline` (`slope_walk`) | **Fixed 2026-12-26** (peak finder rewritten; `climb` is the default). Was the unfinished part of the 2026-12-17 baseline review. PSC measurement depends on a constant offset. Stage by stage on AD0_343/344, traces shifted by 2 to 300 pA: **detection** is unaffected (same candidates every time); the **`climb`** baseline is unaffected (100 % identical given the same peak); **`slope_walk`** (still the default) and the **peak finder** both change. Causes: the 35 % threshold taken from the raw peak in `find_baseline`; the sign checks and `0.85 * event_array[peak]` in `event_peak.py`. **Impact:** severe on raw traces (accepted events 11 → 2–3 at −100 pA), much smaller after the standard mean subtraction + 600 Hz low-pass. A leftover +5 pA there still moves 17–20 % of peaks and takes accepted `slope_walk` events from 19/20 to 15/15. Fix direction: measure heights from the event's own pre-peak level, and drop the sign checks (`invert` already sets the direction). Low-pass filtering stays the user's preprocessing step `slope_walk` itself still depends on the offset and stays only as an option | out-of-band |
+
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
-### 2026-12-18 — PLAN note: GIN unreachable; test-data host may change (no chunk executed)
+### 2026-12-26 — C9a ✅
 
-- gin.g-node.org returns a site-wide 403 from every network tried (university wired and Wi-Fi, phone cellular). Recorded as an open item under C9 and in the boot-up table; the owner waits for G-Node before switching hosts. No code changed.
+- Old GUI, `acq/`, `final_analysis/`, `__main__.py`, `functions/startup.py`, `icons/` and `resources.qrc` moved to `../clampsuitegui` with only import paths changed; `resources.py` regenerated there (icons decode to the same bytes). Its import test, main-window test and ruff pass in its own venv.
+- The `clampsuite` command was already broken (`main()` without its `logger` argument); the new `clampsuitegui` command starts. Two old modules did not import before the move and still do not (`final_analysis`, `gui/filter_widget.py`): strict expected failures there.
+- Core dropped `PySide6`, `pyqtgraph`, `xlsxwriter` and the GUI entry point. `openpyxl` is now a dev dependency (only a test reads `.xlsx`). Ruff, ty and coverage exclusions for the frozen zones are gone (`script_example` stays excluded from ty until C10).
+- Offline suite unchanged at **572 passed**; coverage 94 %. `ruff check`, `ruff format --check`, `ty check` ✅ with no fallout.
+- G1–G6 specs moved to the new repo's PLAN.md. Its CI checks out core's `dev_ref`, so push core before the GUI repo. The new CI workflow has not run yet.
+
+### 2026-12-26 — Out-of-band: `min_rise_time` default 0.3 ms ✅
+
+- Default changed in `PostSynapticAcquisitionConfig` (decision-log row). Goes in the C10 CHANGELOG. AD0_343/344 events at 0.5 → 0.3 ms: 600 Hz 33 → 33 and 32 → 32; 2 kHz 30 → 34 and 28 → 30; unfiltered 14 → 19 and 13 → 18.
+- New test: PV-like events are kept at 600 Hz, 1 kHz and 2 kHz. Offline 569 → **572 passed**; coverage 93.48 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+
+### 2026-12-26 — Out-of-band: `decay_rise` off by default ✅
+
+- Default changed in `PostSynapticAcquisitionConfig` and documented there (decision-log row). Goes in the C10 CHANGELOG. New test: filtered PV-like events are kept by default and rejected with `decay_rise=True`. Offline 568 → **569 passed**; coverage 93.48 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+- **Resolved the same day (default now 0.3 ms): `min_rise_time` = 0.5 ms with `climb` depends on the low-pass cutoff.** Synthetic PV-like events (rise tau 0.3, decay 1.2 ms, 98 events) found at 0.5 / 0.3 ms: 600 Hz 98 / 98, 1 kHz 98 / 98, 2 kHz **5** / 98, unfiltered 13 / 50. The BUG-54 entry's "no effect on filtered traces" holds for 600 Hz only.
+
+### 2026-12-26 — Out-of-band: BUG-54 peak finder + `climb` default ✅
+
+- `event_peak.py`: no sign checks; the 85 % rule uses heights above the highest pre-peak point (same definition as `climb`). AD0_343/344 after mean subtraction + 600 Hz low-pass now give 19 and 18 events at every offset from −300 to +5 pA.
+- **Results change for users:** `climb` baselines sit at the onset instead of ~1 ms before it, so rise times are shorter (standard synthetic 1.8 → 0.7 ms) and rise rates higher. Goes in the C10 CHANGELOG.
+- `min_rise_time` with `climb`: no effect on filtered traces (same counts for 0 to 0.5 ms). On unfiltered traces 0.5 rejects real fast events (synthetic 0.7 ms rise: 58 of 98 found, 90 at 0.3), but 0.3 also let in one noise event on another synthetic trace. Left at 0.5.
+- Against the 15 hand-kept events of AD0_344 (filtered): `slope_walk` 13, `climb` 11. The two extra misses are real candidates rejected by `decay_rise` (est. tau 2.8 vs rise 3.7 ms; 1.0 vs 1.1 ms). One recording, curated from an old analysis with the old finder.
+- Tests: offset invariance for the peak finder and the whole analysis (−300 to +100 pA and −300 to +40 pA); PSC test noise lowered to 0.5 pA so the default config is exercised; pins updated to `climb`; the AD0_343 test no longer expects a zero-amplitude candidate (the new peak finder does not produce it), and `check_event` is tested on one directly. Offline 563 → **568 passed**; coverage 93.48 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+
+### 2026-12-26 — C8k-0 ✅
+
+- BUG-52 fixed: `estimate_decay` returns NaN for a zero-amplitude event. Callers needed no change: `est_tau` and `curve_fit_decay` accept NaN, and `check_event` rejects the event on amplitude. AD0_343 now analyzes (9 events with `slope_walk`, 14 with `climb`).
+- Origin: a noise dip was taken as the peak and `slope_walk` put the baseline at the window start, which had exactly the same value. Checking why led to **BUG-54** (event count depends on holding current), logged and not fixed here.
+- Tests: zero-amplitude unit cases; AD0_343 with both baseline methods, with and without a decay fit. Offline 556 → **563 passed**; coverage 93.51 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+
+### 2026-12-26 — Out-of-band: BUG-53 piecewise crossing point + noise test ✅
+
+- Fixed BUG-53. Tests: two out-of-window crossings (fail on the old code), and the default threshold within 0.2 ms of a known onset with 0.5 mV white noise at 10/20/50 kHz. Threshold summaries on the three committed ABF files are unchanged.
+- Noise probe (synthetic onset, 80 trials per level, white noise 0.1–1 mV SD, 10/20/50 kHz): piecewise median error ≤ 0.1 ms everywhere. At 1 mV and 50 kHz, `third_derivative`, `method_ii`, `allen_institute` and `percentage` were off by 4–10 ms. Only the default is pinned by a test. White noise is harsher at high rates than low-pass-filtered recordings.
+- Offline 551 → **556 passed**; coverage 93.48 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+
+### 2026-12-26 — Out-of-band: `piecewise` is the default spike threshold ✅
+
+- Changed the default in `CurrentClampAcquisitionConfig` and `types.py::CurrentClamp` (decision-log row). Goes in the C10 CHANGELOG as a behavior change.
+- Tests: the BUG-39 doublet test is pinned to `third_derivative`, whose early threshold is what exercises the trough floor; a new test checks that the default lands after the trough. Offline 550 → **551 passed**; coverage 93.47 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+
+### 2026-12-26 — PLAN amendment: GUI extraction and rebuild planned (no chunk executed)
+
+- Owner asked to start the GUI extraction now and whether a Python GUI can be fast. Added C8l and G1–G6, amended C9a, three PROPOSED decision-log rows. No code touched.
+- Found: the old GUI opens but cannot load a file, and the event-editing calls it used (`create_new_event`, `del_postsynaptic_event`, `set_amplitude`, `set_baseline`) have no replacement in the new core classes → C8l.
+- Order: C8k-0 (BUG-52, done), then C9a → G1 → C8k → C8l → G2 → G3, with C10 possible any time after C8l.
+- Owner approved: C8l (PSC editing, add/remove for spontaneous spikes), core released before the GUI, PySide6/pyqtgraph if the G1 budget is met. Still proposed: how C9a/G1–G6 are split.
+
+### 2026-12-19 — Out-of-band: `write_atf` API follow-ups (C8j) ✅ (committed 75069aa, 38e036a)
+
+- Owner answers to the C8j leftovers (decision-log row): transposed-looking 2-D input warns; `filename`/`path` replaced by one required `path` (returns the written path; `stim.txt` → `stim.txt.atf`); titles stay empty (Clampex ignores them). `chirp_test.py` updated to the new call.
+- Deltas: offline 545 → **550 passed**; coverage 93.48 % (`output/**` 100 %). `ruff check`, `ruff format --check`, `ty check` ✅.
+
+### 2026-12-19 — C8j ✅ (committed 53d40db, 2bf3c94, da60273)
+
+- New `tests/output/write_atf_test.py`: header lines, multi-channel and 1-D round trips, integer input, zero padding to a 64-sample multiple (1/63/64/65/100 samples), the time column at 1–44.1 kHz, path resolution (directory + filename, default `output`, explicit `.atf`/`.ATF` path ignoring `filename`, missing parents, cwd, overwrite). Read back the way `ChirpAcquisition._load_chirp` reads stimulus files (`np.loadtxt`, `skiprows=3`).
+- Probing found **BUG-51** (header declared one column too many; `%.5e` repeated time stamps in long recordings). Owner chose to fix both and write all columns at `%.9e` (decision-log row). 7 of the new tests fail on the pre-fix writer, including a 20 kHz/20 s and a 10 kHz/120 s long-recording test.
+- Deltas: offline **523 → 545 passed**, warnings stay at 1. Coverage 93.31 → **93.48 %**; `output/**` **100 %** (was 83 %). Floor stays 93 (an integer). `ruff check`, `ruff format --check`, `ty check` ✅.
+- Not changed (owner may revisit): the column titles are all empty `""` (no `"Time (s)"`/unit labels; whether Clampex needs them is unverified); 2-D input is not checked for orientation, so a (channels × samples) array silently writes one column per sample; a `path` with a non-`.atf` suffix (e.g. `stim.txt`) is treated as a directory, as the docstring says. Next chunk: **C8k**.
+
+### 2026-12-19 — Out-of-band: `functions/load_functions.py` removed (C8i follow-up b) ✅
+
+- Owner decision: delete the legacy dict loaders (`load_mat`, `find_stim_pulses`, `find_pulse_data`, `find_stim_pulse_data`, `load_scanimage_file`, `load_neo_acq`). Nothing in the package imported the module (GUI included); only tests did.
+- `tests/functions/load_func_test.py` deleted; its download, stim-channel and pulse-train tests ported to `ScanImageLoader` in `tests/loader/scanimage_loader_test.py`; the legacy-parity test and the legacy-loader smoke test dropped (the pulse values they compared are pinned directly by `test_current_clamp_segments`/`test_current_clamp_pulse_indices`).
+- Deltas: offline 523 passed (unchanged), network 21 → 19. Coverage 89.69 → **93.31 %**; floor 89 → 93. `ruff check`, `ruff format --check`, `ty check` ✅.
+
+### 2026-12-19 — C8i ✅
+
+- Scope narrowed with the owner mid-session (decision-log row 2026-12-19): import raw data + metadata, rejections, and kept-event sample positions only.
+- `loader/json_loader.py` rewritten: `JSONLoader.load_files` returns `AcquisitionData` epochs like the other loaders (override ignore gone); per-acquisition `LegacyCuration` (`analysis`, `accepted`, `event_positions`, `event_peaks`, `deleted_event_count`) in `JSONLoader.curation[acq_number]`. Rejection = JSON `accepted: false` **or** listed in `Deleted acqs[<analysis>]` of any YAML next to the files; rejected acquisitions are still loaded and only flagged. Raw `array` as saved (gain 1, offset 0 — the JSON `offset` is the old baseline mean); RC window = the old GUI's `_rc_check_start/_end` (100000–103000, the real pulse is at 101000–102000), so `acquisition` is exactly the old `final_array` stretch and saved positions index it directly; units pA for `mini`/`oepsc`, mV otherwise.
+- Implementation choices made by Claude, not decided by the owner (owner may revisit): curation lives in a side dict on the loader (not on `AcquisitionData`, to keep the core container free of a deprecated format) and rejected acquisitions are kept + flagged (non-lossy) rather than dropped. Neither the epoch analyses nor `ExpManager` read `curation` yet.
+- Removed from core: both `NumpyEncoder`s, both `NumpyDecoder`s, `load_json_file`/`load_json_file_legacy` (BUG-50). `build_pulse_segments` moved to `loader/acquisition_data.py` and `set_cycle` to `BaseLoader`, shared by ScanImage and JSON (behavior unchanged; JSON cycles now follow the shared numbering instead of the GUI's stored 0/1/2).
+- Scanimage audit (network): all ScanImage network tests green; `scanimage_loader.py` 96 % under the network suite (uncovered: nested mat-struct branches of `load_mat`, the no-stim-channel fallback). Fixed the RC-index truncation (BUG-50d). Verified all 33 `msn_current_clamp` JSONs equal their `.mat` originals (array, epoch, fs, pulse, time stamp) and pinned it as a JSON-vs-ScanImage parity test.
+- GIN: the owner uploaded `CS_JSON/msn_epsc` = the first 10 acquisitions (AD0_44–53) of experiment `2024_03_07_2` + its YAML and xlsx (which cover AD0_31–60). The folder page is listable now (no 403). Added `URLS["msn_epsc"]`, `MSN_EPSC_EXTRA_FILES`, `download_extra_files`, fixture `msn_epsc_data_json`; the test compares only the rows of the 10 acquisitions present (32 events, all match). The xlsx's `Raw data` rows are not in time order — compare sorted. `Event time (ms)` = `_event_peak_x / s_r_c`.
+- New `tests/loader/json_loader_test.py` (+17 tests, 2 network); `load_func_test.py::test_load_json` removed with `load_json_file`.
+- Deltas: offline **508 → 523 passed**, network 20 → 21 (one JSON test removed, two added). Coverage 85.78 → **89.69 %** (`json_loader.py` 19 → 100 %); floor raised 85 → 89. `ruff check`, `ruff format --check`, `ty check` ✅.
+- Follow-ups (owner): (a) a `PostSynapticAcquisition` path that measures given event positions instead of detecting (would make imported curation usable in an analysis); (b) _resolved same day — module removed (entry above):_ `functions/load_functions.py` still holds the legacy dict loaders `load_scanimage_file`/`load_mat`/`find_*` (duplicates of `ScanImageLoader`, used only by tests and the parity test) and `load_neo_acq` (zero callers) — remove or keep; (c) C12 can use the two `tests/data/json` / `msn_epsc` sets for its legacy-JSON→new-format test.
 
 ### 2026-12-17 — PLAN amendment: JSON becomes read-only legacy; C8i rescoped; C12 persistence added (no chunk executed)
 

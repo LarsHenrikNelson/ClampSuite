@@ -271,6 +271,48 @@ def test_spike_piecewise_threshold_at_window_start():
     assert np.isnan(spike["prespike_velocity_mV/ms"])
 
 
+@pytest.mark.parametrize(
+    "dv",
+    [
+        # The fitted lines cross before the window (-1.3) ...
+        [-2.0, -2.0, 11.0, 12.0, 13.0, 15.0, 16.0, 18.0],
+        # ... and after the dV/dt peak (8.4, past the last sample).
+        [-2.0, 1.0, 10.0, 10.0, 10.0, 14.0, 17.0],
+    ],
+)
+def test_piecewise_threshold_crossing_outside_the_rise(dv):
+    """A crossing outside window start..dV/dt peak is not a threshold; the
+    last sample below 10% of the peak dV/dt is used instead."""
+    start = 5
+    derivatives = {"dv": np.array([0.0] * start + dv)}
+
+    index = piecewise_threshold(derivatives, start, start + len(dv))
+
+    assert index == start + 1
+
+
+@pytest.mark.parametrize("fs", [10_000, 20_000, 50_000])
+def test_piecewise_threshold_is_stable_under_noise(fs):
+    """The default threshold stays within 0.2 ms of a known onset with 0.5 mV
+    of white noise, at every sample rate."""
+    onset_ms, rise_ms = 20.0, 0.8
+    t = np.arange(0, 23, 1000 / fs)
+    onset = round(onset_ms * fs / 1000)
+    rise = np.clip((t - onset_ms) / rise_ms, 0, 1)
+    trace = -60 + 0.3 * np.minimum(t, onset_ms) + 45 * (1 - np.cos(np.pi * rise))
+    peak = onset + round(rise_ms * fs / 1000)
+    rng = np.random.default_rng(0)
+
+    errors_ms = []
+    for _ in range(50):
+        noisy = trace + rng.normal(0, 0.5, trace.size)
+        spike = Spike(noisy, onset // 2, trace.size, peak, fs)
+        spike.find_threshold("piecewise")
+        errors_ms.append(abs(spike["threshold_index"] - onset) * 1000 / fs)
+
+    assert max(errors_ms) <= 0.2
+
+
 def test_spike_event_window():
     trace = spike_trace()
 

@@ -9,7 +9,7 @@ class CurrentClamp(NamedTuple):
     pulse_start: int
     pulse_end: int
     min_spike_voltage: float = 0
-    threshold_method: ThresholdType = "third_derivative"
+    threshold_method: ThresholdType = "piecewise"
     min_spikes: int = 2
     side: Literal["left", "right"] = "left"
     proportion: float = 0.5

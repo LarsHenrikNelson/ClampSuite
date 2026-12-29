@@ -114,7 +114,7 @@ def find_event_baseline(
     event_array: np.ndarray,
     peak_index: int,
     fs: float,
-    method: BaselineMethods = "slope_walk",
+    method: BaselineMethods = "climb",
 ) -> int:
     """Find an event baseline with the named method.
 
