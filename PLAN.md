@@ -400,11 +400,19 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-56 | `functions/mspsc/event.py::PostsynapticEvent.find_peak` | **Fixed 2026-12-29.** Peaks in the first 10 *samples* of the window were ignored at any sampling rate (2 ms at 5 kHz). After `Decimate(q=2)` this covered the saved peaks of 4 of the 66 curated events, after `q=4` 62 of 66. Now 1 ms, at most 10 samples, so nothing changes at 10 kHz and above | out-of-band |
 | BUG-57 | `functions/curve_fit/psc_fit.py::_fit_psc` (via `functions/evoked_psc.py::iterative_full_fit`) | **Open.** The upper bound of `rise_tau` is the peak time counted from the start of the *recording*, not of the fit window, and SciPy starts at the middle of the bounds. The same synthetic event (rise 3 ms, decay 10 ms) is fitted exactly at 100 ms, but at 1000 ms the fit returns `rise_tau` 1006 ms and an amplitude at its bound (twice the peak). On the GIN `paired_pulse` set 19 of 20 fits end up like this. No analysis class calls it; fix before building the evoked-PSC class | — |
 | BUG-58 | `loader/scanimage_loader.py` | **Open.** Never sets `units`, so voltage-clamp recordings (oEPSC, mEPSC, paired pulse) keep the `AcquisitionData` default `"mV"`. The ABF and JSON loaders set it. Label only, no analysis reads it | — |
-| BUG-59 | `analysis/current_clamp/epoch.py::get_epoch_features`, `fi_fit` | **Open.** Ramps are treated as steps in the epoch table. (a) `Rheobase (pA)` is the ramp's *final* current, not the current at the first spike: 300 pA on `msn_current_clamp` AD0_53–56, where the old analysis had 176.9–193.0. Interpolating from the level before the ramp to its final level at the first threshold gives 193.0, 186.7, 191.2, 177.0, i.e. the old values within 0.1 pA (ABF ramps can start above 0 pA). (b) The F-I fit uses final ramp currents, so the ABF ramp fixture gets a plausible-looking but meaningless F-I curve | — |
+| BUG-59 | `analysis/current_clamp/epoch.py::get_epoch_features`, `fi_fit` | **Fixed 2026-12-30.** Ramps were treated as steps in the epoch table. (a) `Rheobase (pA)` is the ramp's *final* current, not the current at the first spike: 300 pA on `msn_current_clamp` AD0_53–56, where the old analysis had 176.9–193.0. Interpolating from the level before the ramp to its final level at the first threshold gives 193.0, 186.7, 191.2, 177.0, i.e. the old values within 0.1 pA (ABF ramps can start above 0 pA). (b) The F-I fit uses final ramp currents, so the ABF ramp fixture gets a plausible-looking but meaningless F-I curve | — |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-30 — Out-of-band: BUG-59 ramp rheobase and F-I fit ✅
+
+- Owner approved. `Rheobase (pA)` of a ramp is now the current reached at the first spike's threshold (`CurrentClampAcquisition.first_spike_current()`), interpolated from the level before the ramp. As before, the first spiking acquisition of each cycle is used and the cycles are averaged. Ramps are left out of the F-I fit, so ramp-only epochs have NaN F-I values. Both go in the C10 CHANGELOG.
+- GIN ramps: 300 → 187.0 pA (old analysis: 187.0). ABF ramp fixture: 220 → 136.7 pA.
+- Before/after comparison of every table from the 56 GIN recordings and the 3 ABF fixtures: only these values changed; all step results are identical.
+- **Open, not changed:** ramps without spikes still enter the I-V fit (membrane resistance) at their final current. This only matters when an epoch contains such ramps.
+- Offline 671 → **679 passed**, network 30 → **31 passed**, coverage 94.64 %. `ruff check`, `ruff format --check`, `ty check` ✅. Next chunk: **C10**.
 
 ### 2026-12-30 — C9 follow-up: ramp analysis checked (no code changed)
 
