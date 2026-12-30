@@ -2,6 +2,7 @@ import pytest
 
 from tests.data_downloads import (
     CSJSON_DATA_URL,
+    MSN_CURRENT_CLAMP_EXTRA_FILES,
     MSN_EPSC_EXTRA_FILES,
     SCANIMAGE_DATA_URL,
     URLS,
@@ -38,6 +39,27 @@ def current_clamp_data_json():
         filetype="json",
     )
     return files
+
+
+@pytest.fixture(scope="session")
+def msn_current_clamp_experiment():
+    """All 56 msn_current_clamp recordings and the old results.
+
+    Returns ``(mat_paths, xlsx_path)``.
+    """
+    acq_type = "msn_current_clamp"
+    acqs, prefix = URLS[acq_type]
+    files = download_test_acquisitions(
+        parent_url=SCANIMAGE_DATA_URL,
+        acq_type=acq_type,
+        acq_prefix=prefix,
+        acqs=acqs,
+        filetype="mat",
+    )
+    (xlsx_path,) = download_extra_files(
+        CSJSON_DATA_URL, acq_type, MSN_CURRENT_CLAMP_EXTRA_FILES
+    )
+    return files, xlsx_path
 
 
 @pytest.fixture(scope="session")
@@ -160,6 +182,7 @@ def iir_zero_input_data():
 NETWORK_FIXTURE_NAMES = {
     "current_clamp_data_scanimage",
     "current_clamp_data_json",
+    "msn_current_clamp_experiment",
     "msn_epsc_data_json",
     "msn_mepsc_data_scanimage",
     "olfp_data_scanimage",

@@ -30,6 +30,8 @@ URLS = {
 }
 # Unnumbered files that sit next to the msn_epsc JSONs on GIN.
 MSN_EPSC_EXTRA_FILES = ["2024_03_07_2.yaml", "2024_03_07_2.xlsx"]
+# Results of the old analysis (0.0.5) of all 56 msn_current_clamp recordings.
+MSN_CURRENT_CLAMP_EXTRA_FILES = ["msn_current_clamp.xlsx"]
 
 
 def download_url(url: str, destination: Path, retries: int = 3, timeout: float = 30.0):
