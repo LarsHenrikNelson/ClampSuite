@@ -142,10 +142,28 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
         )
 
     def get_epoch_features(self):
-        """Pulls all relevant data into a single epoch based summary."""
+        """Pulls all relevant data into a single epoch based summary.
+
+        Rheobase is the current at the first spike of the first spiking
+        acquisition of each cycle, averaged over the cycles: the pulse amplitude
+        of a step, or the current a ramp had reached at the spike threshold.
+        Ramps are left out of the F-I fit, because their rate does not belong to
+        one current.
+        """
         rheo_features = self.df_dict["Spike Parameters"].loc[
             self.df_dict["Spike Parameters"].groupby(["Cycle"])["Acq Number"].idxmin()
         ]
+        acquisitions = [
+            acq
+            for acq in self.accepted_acquisitions().values()
+            if isinstance(acq, CurrentClampAcquisition)
+        ]
+        currents = {
+            i.acq_data.acq_number: i.first_spike_current() for i in acquisitions
+        }
+        rheo_features = rheo_features.assign(
+            **{"Pulse Amp (pA)": rheo_features["Acq Number"].map(currents)}
+        )
         rheo_features = (
             rheo_features.drop(columns=["Acq Number", "Spike Number", "Cycle"])
             .groupby("Epoch")
@@ -178,7 +196,9 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
             .to_frame()
             .T
         )
-        fi_features = self.fi_fit(self.df_dict["Acq Parameters"])
+        ramps = [i.acq_data.acq_number for i in acquisitions if i.is_ramp]
+        fi_params = self.df_dict["Acq Parameters"]
+        fi_features = self.fi_fit(fi_params[~fi_params["Acq Number"].isin(ramps)])
         iv_params = self.df_dict["Acq Parameters"]
         iv_params = iv_params.loc[iv_params["Freq (Hz)"] < 1e-6]
         iv_features = self.iv_fit(

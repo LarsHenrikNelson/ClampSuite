@@ -135,6 +135,17 @@ def test_current_clamp_passive_properties_match_old_results(
     assert epoch["Rheobase (pA)"] == old_epoch["Rheobase (pA)"] == 187.5
 
 
+def test_ramp_rheobase_matches_old_results(old_and_new, msn_current_clamp_experiment):
+    files, _ = msn_current_clamp_experiment
+    old, _ = old_and_new
+    tables = analyze(files[52:], CurrentClampConfig())
+    row = tables[2]["Epoch Parameters"].iloc[0]
+    # Thresholds may move by a few samples (1 ms is 0.08 pA).
+    expected = old["Ramp rheobase (pA)"].loc[53:56].mean()
+    assert row["Rheobase (pA)"] == pytest.approx(expected, abs=0.2)
+    assert row[["FI Max Value", "FI Midpoint", "FI Slope", "FI Offset"]].isna().all()
+
+
 def test_current_clamp_default_settings_find_the_same_spikes(
     msn_current_clamp_experiment, old_and_new
 ):

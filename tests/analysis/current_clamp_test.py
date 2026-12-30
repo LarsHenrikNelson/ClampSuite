@@ -21,7 +21,7 @@ chunk:
 - ``get_epoch_features`` tolerates epochs without a hyperpolarizing
   acquisition (the "Peak Deflection (mV)" column simply reads NaN) and
   ``fit_iv`` returns the all-NaN fit for empty input arrays.
-- ``fi_fit`` fits every non-negative-amplitude acquisition (the old
+- ``fi_fit`` fits every non-negative-amplitude step acquisition (the old
   ``Freq (Hz) <= Freq (Hz).max()`` selector was vacuous) and the ``iv_fit``
   window bounds are currents in pA, matching ``fit_iv``.
 - BUG-40 (owner semantics): each spike's analysis window ends at the NEXT
@@ -37,6 +37,7 @@ Synthetic sweeps reuse the deterministic builders from ``tests/exp_manager_test`
 (10 kHz, baseline -70 mV, 100-500 ms pulse window).
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -55,6 +56,7 @@ from clampsuite.analysis.current_clamp.epoch import (
 from clampsuite.functions.current_clamp import ThresholdType
 from clampsuite.functions.curve_fit import DExpDecay
 from clampsuite.loader import ABFLoader, AcquisitionData
+from clampsuite.preprocess.resample import BSpline
 from tests.exp_manager_test import (
     BASELINE_MV,
     N_SAMPLES,
@@ -62,6 +64,7 @@ from tests.exp_manager_test import (
     _pulse_response,
     make_acq,
     make_epoch_acqs,
+    ramp_trace,
     spike_trace,
 )
 
@@ -1001,6 +1004,77 @@ def test_abf_step_epoch_features():
     assert row["Rebound Spike Start (ms)"] == pytest.approx(1500.4)
 
 
+def ramp_acq(number: int, start_pa: float, end_pa: float, peak_index: int):
+    """A ramp from ``start_pa`` to ``end_pa`` with a spike 20 samples after onset."""
+    array = ramp_trace()
+    _add_spike(array, peak_index, array[peak_index - 20])
+    data = make_acq(number, end_pa, array, seg_type="ramp")
+    data.pulse_segments[0] = replace(data.pulse_segments[0], amp=start_pa)
+    return data
+
+
+@pytest.mark.parametrize(
+    ("start_pa", "end_pa", "peak_index", "expected"),
+    [
+        (0.0, 300.0, 3000, 150.0),
+        (0.0, 300.0, 2000, 75.0),
+        (100.0, 300.0, 3000, 200.0),
+        (-100.0, 300.0, 3000, 100.0),
+    ],
+)
+def test_ramp_first_spike_current(start_pa, end_pa, peak_index, expected):
+    """The pulse is samples 1000-5000, so a spike at 3000 is halfway up."""
+    acq = CurrentClampAcquisition(ramp_acq(1, start_pa, end_pa, peak_index))
+    acq.analyze(None)
+    # The spike onset is 20 samples (0.5 % of the ramp) before its peak.
+    assert acq.first_spike_current() == pytest.approx(expected, abs=2.5)
+
+
+def test_ramp_first_spike_current_does_not_depend_on_the_sampling_rate():
+    data = ramp_acq(1, 0.0, 300.0, 3000)
+    raw = CurrentClampAcquisition(data)
+    raw.analyze(None)
+    expected = raw.first_spike_current()
+    data.add_preprocessor(BSpline(order=2))
+    assert data.acquisition.size == 2 * N_SAMPLES
+    resampled = CurrentClampAcquisition(data)
+    resampled.analyze(None)
+    assert resampled.first_spike_current() == pytest.approx(expected, abs=0.2)
+
+
+def test_first_spike_current_of_steps_and_silent_ramps():
+    step = analyze_acq(150.0, spike_trace(150.0, [3000]))
+    assert step.first_spike_current() == 150.0
+    ramp = CurrentClampAcquisition(make_acq(1, 300.0, ramp_trace(), "ramp"))
+    ramp.analyze(None)
+    assert ramp.is_ramp and not step.is_ramp
+    assert np.isnan(ramp.first_spike_current())
+
+
+def test_ramp_rheobase_is_averaged_over_cycles():
+    acqs = {1: ramp_acq(1, 0.0, 300.0, 2000), 2: ramp_acq(2, 0.0, 300.0, 3000)}
+    for number, data in acqs.items():
+        data.cycle = number
+    row = make_epoch(acqs).df_dict["Epoch Parameters"].iloc[0]
+    assert row["Rheobase (pA)"] == pytest.approx(112.5, abs=2.5)
+
+
+def test_fi_fit_leaves_out_ramps():
+    """A ramp in an epoch of steps changes neither the F-I fit nor rheobase."""
+    amps = [0.0, 50.0, 100.0, 150.0, 200.0, 250.0, 300.0]
+    counts = [0, 0, 1, 4, 7, 8, 8]
+    steps = {
+        i: make_acq(i, amp, spike_trace(amp, [1500 + 400 * k for k in range(n)]))
+        for i, (amp, n) in enumerate(zip(amps, counts, strict=True), start=1)
+    }
+    fi = ["FI Max Value", "FI Midpoint", "FI Slope", "FI Offset", "Rheobase (pA)"]
+    expected = make_epoch(steps).df_dict["Epoch Parameters"][fi]
+    assert expected.notna().all(axis=None)
+    ramp = ramp_acq(8, 0.0, 1000.0, 3000)
+    with_ramp = make_epoch({**steps, 8: ramp}).df_dict["Epoch Parameters"][fi]
+    pd.testing.assert_frame_equal(with_ramp, expected)
+
+
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_abf_ramp_epoch_completes():
     """The ramp fixture used to crash the analysis outright.
@@ -1026,12 +1100,15 @@ def test_abf_ramp_epoch_completes():
     assert acq_df["Rebound Spike"].iloc[1] == 1
 
     row = epoch.df_dict["Epoch Parameters"].iloc[0]
-    assert row["Rheobase (pA)"] == pytest.approx(220.0)
+    # The 220 pA sweep ramps from 100 pA and its first spike starts at 356.1 ms
+    # (pulse 50-1050 ms): 100 + 120 * 0.3061.
+    assert row["Threshold (ms)"] == pytest.approx(356.1)
+    assert row["Rheobase (pA)"] == pytest.approx(136.732)
     assert row["Max Freq (Hz)"] == pytest.approx(24.0)
     assert row["Max Amp (pA)"] == pytest.approx(700.0)
-    assert row["FI Max Value"] == pytest.approx(23.002840972488663, rel=1e-2)
-    assert row["FI Midpoint"] == pytest.approx(257.0226597949746, rel=1e-2)
-    assert row["FI Slope"] == pytest.approx(61.90189943234702, rel=1e-2)
+    # Ramps have no F-I curve.
+    for key in ("FI Max Value", "FI Midpoint", "FI Slope", "FI Offset"):
+        assert np.isnan(row[key])
     # Single subthreshold row -> linregress NaN, no crash.
     assert np.isnan(row["Delta V (mV) Slope"])
     assert np.isnan(row["Peak Deflection (mV)"])

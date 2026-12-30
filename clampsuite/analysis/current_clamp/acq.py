@@ -352,6 +352,30 @@ class CurrentClampAcquisition(BaseAcquisitionAnalysis):
             delta_v = acquisition[delta_v_index] - self["baseline_mv"]
         return delta_v_index, delta_v
 
+    @property
+    def is_ramp(self) -> bool:
+        """Whether the first pulse is a current ramp."""
+        segments = self.acq_data.pulse_segments
+        return len(segments) > 1 and segments[1].seg_type == "ramp"
+
+    def first_spike_current(self) -> float:
+        """Injected current (pA) at the threshold of the first spike.
+
+        For a step this is the pulse amplitude. A ramp rises linearly from the
+        level before it (not always 0 pA) to its final level, so the current is
+        interpolated. NaN when there are no spikes.
+        """
+        if not self._spikes:
+            return np.nan
+        if not self.is_ramp:
+            return self.acq_data.pulse_amp
+        before, ramp = self.acq_data.pulse_segments[:2]
+        threshold = self._spikes[0]["threshold_index"]
+        fraction = (threshold - self._pulse_start) / (
+            self._pulse_end - self._pulse_start
+        )
+        return float(before.amp + (ramp.amp - before.amp) * fraction)
+
     def spike_half_widths(self) -> tuple[np.ndarray, np.ndarray]:
         """Get x/y coordinates for plotting spike half-width markers.
 
