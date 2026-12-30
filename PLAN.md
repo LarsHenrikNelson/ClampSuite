@@ -84,6 +84,8 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-29 | Given PSC events are re-measured by searching for the peak from the saved start position; saved peaks are not used. A position whose window passes the end of the trace, or with no peak, is dropped with a warning; of two positions with the same peak the first is kept, with a warning. Old results are compared by peak position only | Owner decisions during C8k. Re-measured peaks follow the current preprocessing, so low-pass filter before analyzing: the exact saved peak is found for 61 of 66 events on the old filtered trace, 35 with a similar 600 Hz `FIRFilter` and 5 on the raw trace (worst 13.9 ms off). A wrong peak can be moved by hand once C8l lands. Old amplitudes do not match even on the old trace (up to 3.3 pA) |
 | 2026-12-29 | The PSC peak search ignores the first 1 ms of the event window, but at most 10 samples (BUG-56) | Owner. A fixed 1 ms was approved first, then dropped after measuring: on 12 recordings upsampled to 50 kHz it cut detected events from 32 to 22, and all 10 lost ones are also found at 10 kHz. No difference at 5, 10 or 20 kHz |
 | 2026-12-29 | Analyzing an acquisition again discards its hand edits, with a `UserWarning`; a hand-added spontaneous spike without a full waveform window is refused with an error | Owner decisions during C8l. Re-analysis always starts from detection (or the given positions); refusing edge spikes matches automatic detection, so every spike has a waveform |
+| 2026-12-30 | Ramps get their own analysis class (chunk **C9b**, before the v0.1.0 tag) instead of being handled inside current clamp | Owner. Current clamp assumes one steady current per sweep; that assumption caused BUG-59. Doing it before the tag avoids releasing ramp results in `current_clamp` and then removing them. Delta V on *spiking* steps stays (threshold minus baseline), but the owner considers it mostly pointless |
+| 2026-12-30 | Step I-V fit: the default range is 0 pA and below (`iv_end=0.0`), and `rectify` is removed (both in C9b) | Owner approved. The current default uses every sweep without spikes, so it mixes input resistance with rectification and depends on where the cell starts to spike. On the 52 GIN steps: 135 MΩ by default, 112 at −100 to +50 pA (old analysis, same range: 110), 96 at 0 pA and below. `rectify` is documented as piecewise but fits one line to absolute values |
 
 ## 4. Command reference
 
@@ -125,7 +127,8 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8k | PSC analysis at given event positions (curated events) | C8k-0, C8i | ✅ 2026-12-29 |
 | C8l | Curation API in core: edit PSC events, add/remove spontaneous spikes, reject acquisitions, progress/cancel | C8k | ✅ 2026-12-29 |
 | C9 | Port GIN network tests to new classes | C8e–h | ✅ 2026-12-30 |
-| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a | ☐ |
+| C9b | Ramp analysis class; step I-V range | C9 | ☐ |
+| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b | ☐ |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
 | C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
@@ -265,6 +268,40 @@ Until resolved: `network` tests only run for sets already in `~/.clampsuite`; C9
 - Delete the moved files from this repo. Verify `uv run python -c "import clampsuite"`, the full offline suite, ruff, and ty are still green — the gates now cover MORE code (former frozen zones are gone, not excluded), so a red gate means real fallout, which must be fixed.
 - The C0–C8j test suite is untouched: no chunk ever imported the frozen zones.
 **Done when:** offline suite green; `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check` exit 0; `uv run python -c "import clampsuite"` ok; the `clampsuitegui` package imports with `QT_QPA_PLATFORM=offscreen` in its own venv.
+
+### C9b — Ramp analysis class; step I-V range (owner request 2026-12-30)
+
+**Goal:** current ramps are analyzed by their own class, and the current-clamp class handles steps only. Background: BUG-59 and the 2026-12-30 log entries.
+
+**Ramp class** (`analysis/ramp/acq.py`, `epoch.py`; proposed key `"ramp"`; follow the `chirp` package for structure and registration):
+- **Rheobase** per acquisition and per epoch: move `CurrentClampAcquisition.first_spike_current()` here. The ramp starts at `pulse_segments[0].amp`, which is not always 0 pA (ABF). Also report the threshold and shape of the first spike.
+- **Firing rate against current:** each inter-spike interval gives a rate (1 / interval) at the current reached at the middle of the interval. Output it as a table. It will not equal a step F-I curve, because the cell adapts during the ramp.
+- **I-V along the ramp:** voltage against current from the ramp start to the first spike (the whole ramp when silent).
+- Do **not** report sag, membrane tau, delta V or spikes / whole ramp duration.
+- Tables: a per-spike, a per-acquisition and an epoch table, like current clamp.
+
+**Shared spike code:** detection and measuring (`_create_spikes`, `_analyze_spikes`, the spike part of `data()`, the plot helpers) must have one implementation used by both classes. Moving it must not change results.
+
+**Which class analyzes which recording:**
+- `ExpManager` runs every config on every epoch today. Each analysis needs a way to say which acquisitions it accepts: ramp takes `pulse_segments[1].seg_type == "ramp"`, current clamp takes everything else. Leave the other analyses unchanged.
+- A mixed epoch gives two separate results. An epoch with nothing to analyze gets no analyzer (as `_run` already does when all acquisitions are rejected).
+- Check the C8l paths too: `restore()` analyzes a missing acquisition in *every* analysis and would add a ramp to current clamp; also `analyze_epoch` and `analyze_acquisition`.
+
+**Current clamp (steps):**
+- Remove the ramp handling added for BUG-59 (`is_ramp`, `first_spike_current`, the ramp filter before `fi_fit`). This also keeps silent ramps out of the I-V fit.
+- `CurrentClampConfig.iv_end` defaults to `0.0`; `iv_start` stays `None`. Remove `rectify` from the config, `iv_fit` and `fit_iv`, with its two tests. An epoch with fewer than two currents at or below 0 pA then has no membrane resistance (NaN); setting `iv_end` brings the old behavior back.
+
+**Reference values** (all pinned or measured 2026-12-30):
+- GIN `msn_current_clamp` AD0_53–56 (0 → 300 pA in 3700 ms): rheobase 193.0, 186.7, 191.2, 177.0 pA (old analysis 193.0, 186.7, 191.2, 176.9); 30, 30, 29, 34 spikes; mean rate between first and last spike 22.19, 21.15, 21.14, 21.96 Hz.
+- ABF `2026_04_08_0003.abf` (6 ramps, 1000 ms, each starting at 0–500 pA): current at the first spike none, 136.7, 204.2, 306.0, 403.9, 502.1 pA; 0, 9, 18, 21, 23, 24 spikes. The later sweeps start high and spike early, so their value is not a rheobase; today only the first spiking sweep of each cycle is used.
+- The old results workbook also has separate `Final data (pulse)` and `Final data (ramp)` sheets.
+- The voltage lags the ramp by about slope × tau: ~1 pA on the GIN ramps (81 pA/s, tau ~15 ms), more on faster ramps.
+
+**Ask the owner before building:** (a) what to report from the ramp I-V: only the curve, or also a slope, and over which range (the response per pA grows with depolarization, so one line over all of it has the problem just fixed for steps); (b) whether fast ramps get a warning or a lag correction.
+
+**Tests:** synthetic ramps with a known current at the spike, starting below, at and above 0 pA, and resampled (move the existing ones from `current_clamp_test.py`); a mixed epoch through `ExpManager` including reject/restore; the GIN and ABF values above. Existing tests that change: `test_epoch_parameters_fi_and_iv` (its I-V fit includes a ramp and a positive step), `test_abf_ramp_epoch_completes`, `test_ramp_rheobase_matches_old_results` and the comparison with the old results in `real_data_test.py` (56 recordings → 52 steps + 4 ramps), and `make_epoch_acqs` users in `exp_manager_test.py`.
+
+**Done when:** offline and `network` suites green; `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check` exit 0; before/after comparison shows that step results only change in the I-V columns. Add the new class, the moved ramp results, the I-V default and the removed `rectify` to the C10 CHANGELOG list.
 
 ### GUI rebuild — G1–G6
 
@@ -406,13 +443,17 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
+### 2026-12-30 — PLAN amendment: ramp class planned as C9b (no chunk executed)
+
+- Owner: ramps should be a separate class rather than part of current clamp. Added C9b before C10 and two decision-log rows (ramp class; step I-V range and `rectify`). To be implemented in a new session.
+
 ### 2026-12-30 — Out-of-band: BUG-59 ramp rheobase and F-I fit ✅
 
 - Owner approved. `Rheobase (pA)` of a ramp is now the current reached at the first spike's threshold (`CurrentClampAcquisition.first_spike_current()`), interpolated from the level before the ramp. As before, the first spiking acquisition of each cycle is used and the cycles are averaged. Ramps are left out of the F-I fit, so ramp-only epochs have NaN F-I values. Both go in the C10 CHANGELOG.
 - GIN ramps: 300 → 187.0 pA (old analysis: 187.0). ABF ramp fixture: 220 → 136.7 pA.
 - Before/after comparison of every table from the 56 GIN recordings and the 3 ABF fixtures: only these values changed; all step results are identical.
-- **Open, not changed:** ramps without spikes still enter the I-V fit (membrane resistance) at their final current. This only matters when an epoch contains such ramps.
-- Offline 671 → **679 passed**, network 30 → **31 passed**, coverage 94.64 %. `ruff check`, `ruff format --check`, `ty check` ✅. Next chunk: **C10**.
+- **Open, planned in C9b:** ramps without spikes still enter the I-V fit (membrane resistance) at their final current. This only matters when an epoch contains such ramps.
+- Offline 671 → **679 passed**, network 30 → **31 passed**, coverage 94.64 %. `ruff check`, `ruff format --check`, `ty check` ✅. Next chunk: **C9b** (added the same day).
 
 ### 2026-12-30 — C9 follow-up: ramp analysis checked (no code changed)
 
