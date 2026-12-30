@@ -124,7 +124,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C9a | GUI extraction → `clampsuitegui` | C6 | ✅ 2026-12-26 |
 | C8k | PSC analysis at given event positions (curated events) | C8k-0, C8i | ✅ 2026-12-29 |
 | C8l | Curation API in core: edit PSC events, add/remove spontaneous spikes, reject acquisitions, progress/cancel | C8k | ✅ 2026-12-29 |
-| C9 | Port GIN network tests to new classes | C8e–h | ⏸ optional |
+| C9 | Port GIN network tests to new classes | C8e–h | ✅ 2026-12-30 |
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a | ☐ |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
@@ -244,6 +244,8 @@ Each: synthetic-signal tests; keep arrays deterministic; run coverage before/aft
 ### C9 — Port GIN network tests to new classes (optional)
 - Port the old GIN-corpus tests (msn_current_clamp, msn_mepsc, msn_olfp, msn_oepsc, paired_pulse) to the new analysis classes under the existing `network` marker; run as the scheduled CI job from C7.
 **Done when:** `uv run pytest -m network` green for ported tests (network access required).
+
+**Update 2026-12-30:** GIN is reachable again (also from the owner's work network; G-Node never replied), so nothing below blocks a chunk any more. The options stay on file in case it fails again.
 
 **Open item — where the network test data lives (owner, 2026-12-18; no change yet).** Since 2026-12-17 all of gin.g-node.org (home page, repo pages, API, raw file links) returns `403 Forbidden — Request forbidden by administrative rules`, from the owner's university network, another Wi-Fi and phone cellular data alike, so it is on GIN's side; www.g-node.org and doi.gin.g-node.org still load, and GIN's SSH port 22 is reachable. The owner has contacted / will contact G-Node and is **holding off on any switch until they reply**. If GIN stays unreliable, the data may have to move; options discussed, none chosen:
 - make the base URLs in `tests/data_downloads.py` (`SCANIMAGE_DATA_URL`, `CSJSON_DATA_URL`) configurable (e.g. an environment variable defaulting to GIN), so a mirror or local copy can be used without code changes;
@@ -396,10 +398,23 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-54 | `functions/mspsc/event_peak.py`; `event_baseline.py::find_baseline` (`slope_walk`) | **Fixed 2026-12-26** (peak finder rewritten; `climb` is the default). Was the unfinished part of the 2026-12-17 baseline review. PSC measurement depends on a constant offset. Stage by stage on AD0_343/344, traces shifted by 2 to 300 pA: **detection** is unaffected (same candidates every time); the **`climb`** baseline is unaffected (100 % identical given the same peak); **`slope_walk`** (still the default) and the **peak finder** both change. Causes: the 35 % threshold taken from the raw peak in `find_baseline`; the sign checks and `0.85 * event_array[peak]` in `event_peak.py`. **Impact:** severe on raw traces (accepted events 11 → 2–3 at −100 pA), much smaller after the standard mean subtraction + 600 Hz low-pass. A leftover +5 pA there still moves 17–20 % of peaks and takes accepted `slope_walk` events from 19/20 to 15/15. Fix direction: measure heights from the event's own pre-peak level, and drop the sign checks (`invert` already sets the direction). Low-pass filtering stays the user's preprocessing step `slope_walk` itself still depends on the offset and stays only as an option | out-of-band |
 | BUG-55 | `loader/acquisition_data.py::AcquisitionData.acquisition` | **Fixed 2026-12-29.** With a filter *before* a `Resample`, the first read differs from every later one (up to 7.8 pA on a synthetic PSC trace, 600 Hz FIR then `BSpline`): `_fs_multiplier` is set during the first read, so later reads give the filter the resampled rate. Resample first, then filter, is unaffected. Preprocessing now always starts from the recorded rate. Same cause, also fixed: with two resamplers only the last one set the rate, and `clear_preprocessors` kept the old rate | C8l |
 | BUG-56 | `functions/mspsc/event.py::PostsynapticEvent.find_peak` | **Fixed 2026-12-29.** Peaks in the first 10 *samples* of the window were ignored at any sampling rate (2 ms at 5 kHz). After `Decimate(q=2)` this covered the saved peaks of 4 of the 66 curated events, after `q=4` 62 of 66. Now 1 ms, at most 10 samples, so nothing changes at 10 kHz and above | out-of-band |
+| BUG-57 | `functions/curve_fit/psc_fit.py::_fit_psc` (via `functions/evoked_psc.py::iterative_full_fit`) | **Open.** The upper bound of `rise_tau` is the peak time counted from the start of the *recording*, not of the fit window, and SciPy starts at the middle of the bounds. The same synthetic event (rise 3 ms, decay 10 ms) is fitted exactly at 100 ms, but at 1000 ms the fit returns `rise_tau` 1006 ms and an amplitude at its bound (twice the peak). On the GIN `paired_pulse` set 19 of 20 fits end up like this. No analysis class calls it; fix before building the evoked-PSC class | — |
+| BUG-58 | `loader/scanimage_loader.py` | **Open.** Never sets `units`, so voltage-clamp recordings (oEPSC, mEPSC, paired pulse) keep the `AcquisitionData` default `"mV"`. The ABF and JSON loaders set it. Label only, no analysis reads it | — |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-30 — C9 ✅
+
+- New `tests/analysis/real_data_test.py` (10 network tests). The old network tests barely checked results, so the new ones test results instead of being line-by-line ports.
+- **Current clamp vs the old analysis:** all 56 `msn_current_clamp` recordings are compared with `CS_JSON/msn_current_clamp/msn_current_clamp.xlsx` (ClampSuite 0.0.5), using its settings. Equal: spike count of every recording, first-spike peak voltage, step firing rates, epochs, pulse amplitudes, rheobase (187.5 pA). Close: half-width (0.05 ms), step-sweep threshold (1.5 mV), baseline (1.5 mV), delta V at 0 pA and below (1 mV). The default settings (`piecewise`) find the same spike counts.
+- Differences from the old results, not investigated: delta V on depolarizing sweeps (up to ~16 mV on spiking ones), thresholds on ramps (up to ~5 mV) and ramp firing rates (8–9 vs 21–23 Hz).
+- **mEPSCs:** no old results exist for `msn_mepsc`, so its event counts are regression pins (±2), not verified values.
+- **`msn_olfp`, `msn_oepsc`, `paired_pulse`:** the `lfp` and `evoked_psc` classes are still empty, so there is no class to port to. These sets test `iterative_peak_window` and the `functions/lfp/evoked.py` functions; class-level tests come with those classes.
+- Found and logged, not fixed: **BUG-57** (PSC fit fails when the stimulus is late in the recording) and **BUG-58** (ScanImage units). No package code changed.
+- The weekly `network.yml` job already runs `-m network`, so it picks these up; its cron only starts after the merge to main (C10).
+- Network 20 → **30 passed** (also with an empty download cache), offline **671 passed**, coverage 94.59 %. `ruff check`, `ruff format --check`, `ty check` ✅. Next chunk: **C10**.
 
 ### 2026-12-29 — C8l ✅
 
