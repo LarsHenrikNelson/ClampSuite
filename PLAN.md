@@ -400,16 +400,24 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-56 | `functions/mspsc/event.py::PostsynapticEvent.find_peak` | **Fixed 2026-12-29.** Peaks in the first 10 *samples* of the window were ignored at any sampling rate (2 ms at 5 kHz). After `Decimate(q=2)` this covered the saved peaks of 4 of the 66 curated events, after `q=4` 62 of 66. Now 1 ms, at most 10 samples, so nothing changes at 10 kHz and above | out-of-band |
 | BUG-57 | `functions/curve_fit/psc_fit.py::_fit_psc` (via `functions/evoked_psc.py::iterative_full_fit`) | **Open.** The upper bound of `rise_tau` is the peak time counted from the start of the *recording*, not of the fit window, and SciPy starts at the middle of the bounds. The same synthetic event (rise 3 ms, decay 10 ms) is fitted exactly at 100 ms, but at 1000 ms the fit returns `rise_tau` 1006 ms and an amplitude at its bound (twice the peak). On the GIN `paired_pulse` set 19 of 20 fits end up like this. No analysis class calls it; fix before building the evoked-PSC class | — |
 | BUG-58 | `loader/scanimage_loader.py` | **Open.** Never sets `units`, so voltage-clamp recordings (oEPSC, mEPSC, paired pulse) keep the `AcquisitionData` default `"mV"`. The ABF and JSON loaders set it. Label only, no analysis reads it | — |
+| BUG-59 | `analysis/current_clamp/epoch.py::get_epoch_features`, `fi_fit` | **Open.** Ramps are treated as steps in the epoch table. (a) `Rheobase (pA)` is the ramp's *final* current, not the current at the first spike: 300 pA on `msn_current_clamp` AD0_53–56, where the old analysis had 176.9–193.0. Interpolating from the level before the ramp to its final level at the first threshold gives 193.0, 186.7, 191.2, 177.0, i.e. the old values within 0.1 pA (ABF ramps can start above 0 pA). (b) The F-I fit uses final ramp currents, so the ABF ramp fixture gets a plausible-looking but meaningless F-I curve | — |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
+### 2026-12-30 — C9 follow-up: ramp analysis checked (no code changed)
+
+- **Delta V on spiking sweeps (owner):** the definition changed on purpose, from a smoothed moving median to the first spike's threshold minus baseline. The owner considers it mostly pointless on spiking sweeps. The old ramp results are not a reference either: nobody has published with them.
+- **Solid:** on the 4 GIN ramps and the 6 ABF ramps every upward crossing of −10 mV is a detected spike (218 of 218). Thresholds sit at the start of the upstroke. Shortening the window before the spike to 5 ms changes no threshold on the GIN ramps and at most 1.2 mV on the ABF ones.
+- **Ramp firing rate:** the new value is spikes / whole ramp duration, the old one (n − 1) / (last − first spike). The new one includes the silent start of the ramp, so it depends on the ramp's length and slope.
+- **Not solid:** rheobase and the F-I fit, logged as **BUG-59**.
+
 ### 2026-12-30 — C9 ✅
 
 - New `tests/analysis/real_data_test.py` (10 network tests). The old network tests barely checked results, so the new ones test results instead of being line-by-line ports.
 - **Current clamp vs the old analysis:** all 56 `msn_current_clamp` recordings are compared with `CS_JSON/msn_current_clamp/msn_current_clamp.xlsx` (ClampSuite 0.0.5), using its settings. Equal: spike count of every recording, first-spike peak voltage, step firing rates, epochs, pulse amplitudes, rheobase (187.5 pA). Close: half-width (0.05 ms), step-sweep threshold (1.5 mV), baseline (1.5 mV), delta V at 0 pA and below (1 mV). The default settings (`piecewise`) find the same spike counts.
-- Differences from the old results, not investigated: delta V on depolarizing sweeps (up to ~16 mV on spiking ones), thresholds on ramps (up to ~5 mV) and ramp firing rates (8–9 vs 21–23 Hz).
+- Differences from the old results, explained in the follow-up below: delta V on spiking sweeps (up to ~16 mV), thresholds on ramps (up to ~5 mV) and ramp firing rates (8–9 vs 21–23 Hz).
 - **mEPSCs:** no old results exist for `msn_mepsc`, so its event counts are regression pins (±2), not verified values.
 - **`msn_olfp`, `msn_oepsc`, `paired_pulse`:** the `lfp` and `evoked_psc` classes are still empty, so there is no class to port to. These sets test `iterative_peak_window` and the `functions/lfp/evoked.py` functions; class-level tests come with those classes.
 - Found and logged, not fixed: **BUG-57** (PSC fit fails when the stimulus is late in the recording) and **BUG-58** (ScanImage units). No package code changed.
