@@ -297,7 +297,16 @@ Until resolved: `network` tests only run for sets already in `~/.clampsuite`; C9
 - The old results workbook also has separate `Final data (pulse)` and `Final data (ramp)` sheets.
 - The voltage lags the ramp by about slope × tau: ~1 pA on the GIN ramps (81 pA/s, tau ~15 ms), more on faster ramps.
 
-**Ask the owner before building:** (a) what to report from the ramp I-V: only the curve, or also a slope, and over which range (the response per pA grows with depolarization, so one line over all of it has the problem just fixed for steps); (b) whether fast ramps get a warning or a lag correction.
+**Ramp I-V and speed (owner decisions 2026-12-30):**
+- Report the I-V curve **and** a slope (resistance, MΩ) over a range the user can set in pA. Owner: neurons get nonlinear close to threshold, so the fit needs a range.
+- Default range (proposed by Claude from the data below, owner may change it): the first half of the current between the ramp start and the first spike, or of the whole ramp when silent. It stays well below threshold in each cell; for comparing cells over the same currents, set the range in pA.
+- Measured on AD0_53–56: the first half gives 119, 119, 126, 131 MΩ and ends 29–36 mV below threshold; everything up to the first spike gives 157–178 MΩ. The slope over the last eighth before the spike is 460–735 MΩ, against roughly 70–125 in the first quarter. (Steps in the same cell: 96 MΩ at 0 pA and below, ~135–140 at +25 and +50 pA.)
+- Fast ramps get a **warning only**, no lag correction: a correction needs a good membrane tau, which a ramp does not provide.
+
+**Document the ramp speed** (class docstring plus a short user-facing section; owner request):
+- Too fast: the voltage lags the current. In steady state the lag is slope × tau in pA, or slope × tau × resistance in mV. GIN ramps: 81 pA/s × 15 ms ≈ 1.2 pA, about 0.15 mV at 120 MΩ. The same ramp in 100 ms (3000 pA/s) would lag by 45 pA, and rheobase would read too high by about as much.
+- Too slow: sodium channels can inactivate during the approach to threshold, which raises the threshold, and the recording has more time to drift.
+- **Needed from the owner:** their recommended ramp speed or duration and the reasoning, and the slope (or lag in pA) at which to warn. Do not make up these numbers; the two limits above are general background, not the owner's recommendation.
 
 **Tests:** synthetic ramps with a known current at the spike, starting below, at and above 0 pA, and resampled (move the existing ones from `current_clamp_test.py`); a mixed epoch through `ExpManager` including reject/restore; the GIN and ABF values above. Existing tests that change: `test_epoch_parameters_fi_and_iv` (its I-V fit includes a ramp and a positive step), `test_abf_ramp_epoch_completes`, `test_ramp_rheobase_matches_old_results` and the comparison with the old results in `real_data_test.py` (56 recordings → 52 steps + 4 ramps), and `make_epoch_acqs` users in `exp_manager_test.py`.
 
@@ -446,6 +455,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 ### 2026-12-30 — PLAN amendment: ramp class planned as C9b (no chunk executed)
 
 - Owner: ramps should be a separate class rather than part of current clamp. Added C9b before C10 and two decision-log rows (ramp class; step I-V range and `rectify`). To be implemented in a new session.
+- Owner decided the open points: I-V curve plus a slope over a settable range, warning only for fast ramps, and the optimal ramp speed should be documented (owner to supply the recommendation).
 
 ### 2026-12-30 — Out-of-band: BUG-59 ramp rheobase and F-I fit ✅
 
