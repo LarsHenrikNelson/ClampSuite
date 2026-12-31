@@ -351,6 +351,14 @@ def test_stimulus_artifact_is_ignored(isi):
         assert response.decay_params() == clean.decay_params()
 
 
+def test_rise_hidden_by_the_artifact_window_is_not_measured():
+    trace = train([200], [300])
+    _, (expected,) = analyze(trace, [200])
+    _, (response,) = analyze(trace, [200], artifact_window=DELAY + 1)
+    assert np.isnan([response.latency, response.rise_time, response.rise_rate]).all()
+    assert response.amplitude == expected.amplitude
+
+
 def test_failure_keeps_the_decay_of_the_last_response():
     pulses = [200, 230, 260]
     _, responses = analyze(train(pulses, [300, 0, 100], noise=2.0), pulses)

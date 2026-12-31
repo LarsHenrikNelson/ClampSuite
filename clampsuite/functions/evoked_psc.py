@@ -622,8 +622,12 @@ class EvokedPSC:
     def _rise(
         self, response: np.ndarray, pulse: int, peak: int, amplitude: float
     ) -> dict[str, Any]:
-        """Rise between the last 20 and 80 % crossings before the peak."""
-        y = response[pulse : peak + 1]
+        """Rise between the last 20 and 80 % crossings before the peak.
+
+        Nothing is returned when the artifact window hides a part of it.
+        """
+        hidden = self._samples(self.artifact_window)
+        y = response[pulse + hidden : peak + 1]
         crossings = []
         for fraction in (0.8, 0.2):
             below = np.flatnonzero(y < fraction * amplitude)
@@ -635,7 +639,7 @@ class EvokedPSC:
         high, low = crossings
         if high <= low:
             return {}
-        onset = low - (high - low) / 3
+        onset = hidden + low - (high - low) / 3
         return {
             "onset_index": pulse + onset,
             "latency": onset / self.s_r_c,
