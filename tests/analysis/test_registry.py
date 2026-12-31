@@ -16,6 +16,7 @@ ANALYSIS_KEYS = [
     "evoked_psc",
     "lfp",
     "psc",
+    "ramp",
     "spontaneous_spikes",
 ]
 

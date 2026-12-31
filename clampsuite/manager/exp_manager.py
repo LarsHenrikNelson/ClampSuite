@@ -123,8 +123,9 @@ class ExpManager:
         analyzed. Results are stored under the analysis string key as
         ``{analysis_key: {epoch_id: epoch analysis}}``.
 
-        Acquisitions in ``rejected`` are skipped, and an epoch with no other
-        acquisitions gets no analyzer. Postsynaptic epochs measure the events
+        Acquisitions in ``rejected`` are skipped, and so are those an analysis
+        does not accept (current ramps in ``"current_clamp"``, everything else in
+        ``"ramp"``). An epoch with no other acquisitions gets no analyzer. Postsynaptic epochs measure the events
         in ``event_positions`` instead of detecting them. Both are filled by
         :meth:`apply_curation`.
 
@@ -181,6 +182,11 @@ class ExpManager:
         """
         epoch_id = self._epoch_of(acq_number)
         analyzer = self.analysis.get(analysis_key, {}).get(epoch_id)
+        epoch_class = AnalysisRegistry.get_epoch(analysis_key)
+        if not epoch_class.accepts(self.epochs[epoch_id][acq_number]):
+            raise ValueError(
+                f"Acquisition {acq_number} cannot be analyzed by {analysis_key!r}"
+            )
         if analyzer is None or acq_number not in analyzer._acquisitions:
             raise ValueError(
                 f"Acquisition {acq_number} has no {analysis_key!r} analysis yet"
@@ -217,11 +223,14 @@ class ExpManager:
             return
         acqs = self.epochs[epoch_id]
         for analysis_key, analyzed_epochs in self.analysis.items():
+            epoch_class = AnalysisRegistry.get_epoch(analysis_key)
+            if not epoch_class.accepts(acqs[acq_number]):
+                continue
             analyzer = analyzed_epochs.get(epoch_id)
             if analyzer is not None and acq_number in analyzer._acquisitions:
                 continue
             config = self._last_config(analysis_key, epoch_id)
-            added = AnalysisRegistry.get_epoch(analysis_key)(config)
+            added = epoch_class(config)
             added.load_acquisitions(epoch_id, {acq_number: acqs[acq_number]})
             self._analyze_one(added, acq_number)
             if analyzer is None:
@@ -271,10 +280,15 @@ class ExpManager:
         analyzers: list[tuple[str, int, BaseEpochAnalysis | None]] = []
         for config, epoch_id in jobs:
             acqs = self.epochs[epoch_id]
-            kept = {k: v for k, v in acqs.items() if k not in self.rejected}
+            epoch_class = AnalysisRegistry.get_epoch(config.analysis_key())
+            kept = {
+                k: v
+                for k, v in acqs.items()
+                if k not in self.rejected and epoch_class.accepts(v)
+            }
             analyzer = None
             if kept or not acqs:
-                analyzer = AnalysisRegistry.get_epoch(config.analysis_key())(config)
+                analyzer = epoch_class(config)
                 analyzer.load_acquisitions(epoch_id, kept)
             analyzers.append((config.analysis_key(), epoch_id, analyzer))
 

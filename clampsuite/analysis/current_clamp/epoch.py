@@ -6,8 +6,9 @@ import pandas as pd
 from ...functions.curve_fit import Sigmoid, fit_iv
 from ...functions.utilities import map_keys
 from ...loader.acquisition_data import AcquisitionData
-from ..base import BaseConfig, BaseEpochAnalysis
+from ..base import BaseConfig
 from ..registry import register_epoch, register_epoch_config
+from ..spikes import SpikeEpochAnalysis, is_ramp
 from .acq import CurrentClampAcquisition, CurrentClampAcquisitionConfig
 
 
@@ -26,9 +27,10 @@ class CurrentClampConfig(BaseConfig):
         iv_start: Start of the current window (pA) used to fit the I-V
             curve. If ``None``, the fit uses the full current range.
         iv_end: End of the current window (pA) used to fit the I-V curve.
-            If ``None``, the fit uses the full current range.
-        rectify: Whether to fit the I-V curve as a rectifying
-            (piecewise) relationship rather than a single line.
+            The default is 0 pA, because the slope changes above it (inward
+            rectification, currents that activate close to threshold). With
+            fewer than two currents in the window the membrane resistance is
+            NaN. If ``None``, the fit uses every acquisition without spikes.
     """
 
     # Acquisition-level parameters
@@ -38,8 +40,7 @@ class CurrentClampConfig(BaseConfig):
 
     # Epoch-level parameters
     iv_start: float | None = None
-    iv_end: float | None = None
-    rectify: bool = False
+    iv_end: float | None = 0.0
 
     @staticmethod
     def analysis_key() -> str:
@@ -48,13 +49,14 @@ class CurrentClampConfig(BaseConfig):
 
 @register_epoch
 @dataclass
-class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
+class CurrentClampEpoch(SpikeEpochAnalysis[CurrentClampConfig]):
     """Aggregates current clamp acquisitions into epoch-level features.
 
     A ``CurrentClampEpoch`` represents one current-clamp stimulation
     protocol (e.g. a family of current-step sweeps) and computes
     summary statistics across all acquisitions in that protocol,
-    including rheobase, sag, f-I curve fits, and I-V curve fits.
+    including rheobase, sag, f-I curve fits, and I-V curve fits. Ramps are
+    not accepted; ``RampEpoch`` analyzes them.
 
     Attributes:
         config: Configuration for acquisition- and epoch-level
@@ -72,10 +74,17 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
         """
         return "current_clamp"
 
+    @classmethod
+    def accepts(cls, acq_data: AcquisitionData) -> bool:
+        """Every acquisition except current ramps."""
+        return not is_ramp(acq_data)
+
     def load_acquisitions(
         self, epoch_id: int, acquisitions: dict[int, AcquisitionData]
     ):
-        """Loads the acquisitions and creates ``CurrentClampAcquistion`` instances.
+        """Loads the acquisitions and creates ``CurrentClampAcquisition`` instances.
+
+        Current ramps are skipped, see :meth:`accepts`.
 
         Args:
             epoch_id (int): Epoch that the acquisitions belong to.
@@ -84,86 +93,25 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
         """
         self.epoch_id = epoch_id
         for key, value in acquisitions.items():
-            temp = CurrentClampAcquisition(acq_data=value)
-            self._acquisitions[key] = temp
+            if self.accepts(value):
+                self._acquisitions[key] = CurrentClampAcquisition(acq_data=value)
 
     def _build_tables(self) -> None:
+        if not self._acquisitions:
+            return
         self.create_raw_data()
         self.get_epoch_features()
         self.get_acq_features()
 
-    def create_raw_data(self):
-        """Generates the ``Spike Parameters`` and `` Acq Parameters`` dataframes from
-        the raw acquisition data.
-        """
-        spk_params = []
-        acq_params = []
-        for value in self.accepted_acquisitions().values():
-            acq_data, spk_data = value.data()
-            spk_params.append(pd.DataFrame(spk_data))
-            acq_params.append(acq_data)
-        spk_params = pd.concat(spk_params)
-        key_mapping = map_keys(spk_params.columns)
-        spk_params = spk_params.rename(columns=key_mapping)
-
-        acq_params = pd.DataFrame(acq_params)
-        key_mapping = map_keys(acq_params.columns)
-        acq_params = acq_params.rename(columns=key_mapping)
-        if not spk_params.empty:
-            spk_params["HW (ms)"] = (
-                spk_params["HW Right (ms)"] - spk_params["HW Left (ms)"]
-            )
-            spk_params["FW (ms)"] = (
-                spk_params["FW Right (ms)"] - spk_params["FW Left (ms)"]
-            )
-
-            spk_params = spk_params.sort_values(
-                ["Cycle", "Acq Number", "Spike Number"]
-            ).reset_index(drop=True)
-
-        acq_params = acq_params.sort_values(["Cycle", "Acq Number"]).reset_index(
-            drop=True
-        )
-
-        self.df_dict["Spike Parameters"] = spk_params
-        self.df_dict["Acq Parameters"] = acq_params
-
-    def get_acq_features(self):
-        """Adds spike data to the ``acquisition Parameters`` dataframe. Only the first
-        spike is used from ``Spike parameters``.
-        """
-        spk_params = self.df_dict["Spike Parameters"]
-        spk_params = spk_params[spk_params["Spike Number"] == 0]
-        acq = self.df_dict["Acq Parameters"]
-        self.df_dict["Acq Parameters"] = acq.merge(
-            spk_params.drop(columns=["Pulse Amp (pA)", "Cycle", "Epoch"]),
-            on="Acq Number",
-            how="left",
-        )
-
     def get_epoch_features(self):
         """Pulls all relevant data into a single epoch based summary.
 
-        Rheobase is the current at the first spike of the first spiking
-        acquisition of each cycle, averaged over the cycles: the pulse amplitude
-        of a step, or the current a ramp had reached at the spike threshold.
-        Ramps are left out of the F-I fit, because their rate does not belong to
-        one current.
+        Rheobase is the pulse amplitude of the first spiking acquisition of each
+        cycle, averaged over the cycles.
         """
         rheo_features = self.df_dict["Spike Parameters"].loc[
             self.df_dict["Spike Parameters"].groupby(["Cycle"])["Acq Number"].idxmin()
         ]
-        acquisitions = [
-            acq
-            for acq in self.accepted_acquisitions().values()
-            if isinstance(acq, CurrentClampAcquisition)
-        ]
-        currents = {
-            i.acq_data.acq_number: i.first_spike_current() for i in acquisitions
-        }
-        rheo_features = rheo_features.assign(
-            **{"Pulse Amp (pA)": rheo_features["Acq Number"].map(currents)}
-        )
         rheo_features = (
             rheo_features.drop(columns=["Acq Number", "Spike Number", "Cycle"])
             .groupby("Epoch")
@@ -196,16 +144,13 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
             .to_frame()
             .T
         )
-        ramps = [i.acq_data.acq_number for i in acquisitions if i.is_ramp]
-        fi_params = self.df_dict["Acq Parameters"]
-        fi_features = self.fi_fit(fi_params[~fi_params["Acq Number"].isin(ramps)])
+        fi_features = self.fi_fit(self.df_dict["Acq Parameters"])
         iv_params = self.df_dict["Acq Parameters"]
         iv_params = iv_params.loc[iv_params["Freq (Hz)"] < 1e-6]
         iv_features = self.iv_fit(
             iv_params,
             start=self.config.iv_start,
             end=self.config.iv_end,
-            rectify=self.config.rectify,
         )
         fr_features = (
             self.df_dict["Acq Parameters"]
@@ -289,7 +234,6 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
         column: str = "Delta V (mV)",
         start: float | None = None,
         end: float | None = None,
-        rectify: bool = False,
     ) -> pd.DataFrame:
         """Fit an I-V curve to per-acquisition voltage/current data.
 
@@ -301,7 +245,6 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
                 or ``None`` to use the full current range.
             end: End of the current window (pA) included in the fit, or
                 ``None`` to use the full current range.
-            rectify: Whether to fit a rectifying (piecewise) I-V curve.
 
         Returns:
             A one-row DataFrame of fit parameters, with column names
@@ -309,7 +252,7 @@ class CurrentClampEpoch(BaseEpochAnalysis[CurrentClampConfig]):
         """
         current = acq_data["Pulse Amp (pA)"].to_numpy()
         voltage = acq_data[column].to_numpy()
-        temp = fit_iv(current, voltage, start, end, rectify)
+        temp = fit_iv(current, voltage, start, end)
         iv_features = pd.DataFrame(temp._asdict(), index=np.array([1]))
         key_mapping = map_keys(iv_features.columns)
         key_mapping = {key: f"{column} {value}" for key, value in key_mapping.items()}

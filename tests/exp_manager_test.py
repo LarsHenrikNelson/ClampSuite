@@ -25,6 +25,7 @@ from clampsuite.analysis.postsynaptic.acq import (
     PostSynapticAcquisitionConfig,
 )
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig
+from clampsuite.analysis.ramp.epoch import RampConfig
 from clampsuite.loader import (
     ABFLoader,
     AcquisitionData,
@@ -322,7 +323,7 @@ def test_analyze_and_get_all_data_current_clamp():
     assert set(analyzers) == {0, 1}
     for epoch_id, analyzer in analyzers.items():
         assert analyzer.epoch_id == epoch_id
-        assert len(analyzer._acquisitions) == 4
+        assert len(analyzer._acquisitions) == 3  # the fourth is a ramp
         assert np.isfinite(analyzer._acquisitions[epoch_id * 4 + 2]["baseline_mv"])
 
     data = exp.get_all_data()
@@ -334,7 +335,7 @@ def test_analyze_and_get_all_data_current_clamp():
             "Epoch Parameters",
         }
         acq_df = df_dict["Acq Parameters"]
-        assert len(acq_df) == 4
+        assert len(acq_df) == 3
         assert acq_df["Freq (Hz)"].max() > 0
         assert np.isfinite(acq_df["Delta V (mV)"]).all()
         # The hyperpolarizing sweep produced a finite sag.
@@ -477,7 +478,7 @@ def test_rejected_acquisitions_are_skipped_in_every_analysis():
     exp.rejected = {1}
     exp.add_analyses([CurrentClampConfig()])
     exp.analyze()
-    assert set(exp.analysis["current_clamp"][0]._acquisitions) == {2, 3, 4}
+    assert set(exp.analysis["current_clamp"][0]._acquisitions) == {2, 3}
 
 
 def test_apply_curation_needs_legacy_json():
@@ -634,8 +635,63 @@ def test_reject_applies_to_every_analysis():
     exp.analyze()
     exp.reject(1)
     data = exp.get_all_data()
-    assert len(data["current_clamp"][0]["Acq Parameters"]) == 3
+    assert len(data["current_clamp"][0]["Acq Parameters"]) == 2
     assert len(data["chirp"][0]["Acq Parameters"]) == 3
+
+
+def ramp_and_step_manager(*epochs: int) -> ExpManager:
+    exp = current_clamp_manager(*epochs)
+    exp.add_analyses([RampConfig()])
+    return exp
+
+
+def test_steps_and_ramps_of_an_epoch_are_analyzed_separately():
+    exp = ramp_and_step_manager()
+    exp.analyze()
+    assert acq_numbers(exp) == [1, 2, 3]
+    assert acq_numbers(exp, key="ramp") == [4]
+    assert acq_numbers(exp, 1, "ramp") == [8]
+
+
+def test_epoch_without_accepted_acquisitions_has_no_analyzer():
+    exp = ramp_and_step_manager()
+    del exp.epochs[0][4]  # epoch 0 has only steps, epoch 1 only a ramp
+    exp.epochs[1] = {8: exp.epochs[1][8]}
+    exp.analyze()
+    assert {k: list(v) for k, v in exp.get_all_data().items()} == {
+        "current_clamp": [0],
+        "ramp": [1],
+    }
+    assert exp.analyze_epoch("ramp", 0, RampConfig())
+    assert list(exp.analysis["ramp"]) == [1]
+
+
+@pytest.mark.parametrize("reject_first", [True, False])
+def test_restore_a_ramp_and_a_step(reject_first):
+    reference = ramp_and_step_manager()
+    reference.analyze()
+    exp = ramp_and_step_manager()
+    if not reject_first:
+        exp.analyze()
+    exp.reject(2)
+    exp.reject(4)
+    if reject_first:
+        exp.analyze()
+    assert acq_numbers(exp) == [1, 3]
+    assert list(exp.get_all_data()["ramp"]) == [1]
+    exp.restore(4)
+    exp.restore(2)
+    assert_same_data(exp.get_all_data(), reference.get_all_data())
+
+
+def test_analyze_acquisition_needs_an_analysis_that_accepts_it():
+    exp = ramp_and_step_manager()
+    exp.analyze()
+    exp.analyze_acquisition("ramp", 4)
+    with pytest.raises(ValueError, match="4 cannot be analyzed by 'current_clamp'"):
+        exp.analyze_acquisition("current_clamp", 4)
+    with pytest.raises(ValueError, match="1 cannot be analyzed by 'ramp'"):
+        exp.analyze_acquisition("ramp", 1)
 
 
 def test_reject_and_restore_need_a_loaded_acquisition():
@@ -690,7 +746,7 @@ def test_analyze_reports_progress():
     exp.set_callback(messages.append)
     exp.reject(3)
     assert exp.analyze()
-    assert messages == [f"Analyzed {i} of 7" for i in range(1, 8)]
+    assert messages == [f"Analyzed {i} of 5" for i in range(1, 6)]
 
 
 def test_cancel_keeps_the_previous_results():
@@ -706,7 +762,7 @@ def test_cancel_keeps_the_previous_results():
 
     exp.set_callback(cancel_after_two)
     assert not exp.analyze()
-    assert messages == ["Analyzed 1 of 8", "Analyzed 2 of 8", "Analysis cancelled"]
+    assert messages == ["Analyzed 1 of 6", "Analyzed 2 of 6", "Analysis cancelled"]
     assert exp.analysis["current_clamp"] == analyzers
     assert_same_data(exp.get_all_data(), before)
 
@@ -749,7 +805,7 @@ def test_analyze_epoch_with_other_settings():
     data = exp.get_all_data()["current_clamp"]
     assert list(data) == [0, 1]
     assert data[0] is before[0]
-    assert len(data[1]["Acq Parameters"]) == 3
+    assert len(data[1]["Acq Parameters"]) == 2
 
     # A restored acquisition and a repeated analysis keep the epoch's settings.
     exp.restore(6)

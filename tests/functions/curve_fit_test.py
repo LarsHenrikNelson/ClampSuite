@@ -573,15 +573,6 @@ def test_fit_iv_window_limits_the_regression():
     assert positive.membrane_resistance == pytest.approx(50.0, rel=1e-9)
 
 
-def test_fit_iv_rectify_fits_the_absolute_fold():
-    current = np.linspace(-400.0, 400.0, 9)
-    voltage = 0.05 * current + 10.0
-    result = fit_iv(current, voltage, rectify=True)
-    assert result.slope == pytest.approx(0.0278571428, rel=1e-6)
-    assert result.intercept == pytest.approx(7.1428571428, rel=1e-6)
-    assert result.membrane_resistance == pytest.approx(27.8571428, rel=1e-6)
-
-
 def test_fit_iv_empty_selection_returns_nan_output():
     # An empty selection yields the all-NaN fit instead of raising. fit_iv
     # guards the empty selection itself because scipy's empty-input
@@ -594,6 +585,13 @@ def test_fit_iv_empty_selection_returns_nan_output():
     assert np.isnan(result.membrane_resistance)
     assert np.isnan(result.slope)
     assert np.isnan(result.intercept)
+
+
+@pytest.mark.parametrize("repeats", [1, 3])
+def test_fit_iv_needs_two_different_currents(repeats):
+    """scipy raises when the same current is repeated."""
+    result = fit_iv(np.zeros(repeats), np.arange(repeats, dtype=float))
+    assert np.isnan(result).all()
 
 
 def test_linear_model_evaluates_slope_and_intercept():

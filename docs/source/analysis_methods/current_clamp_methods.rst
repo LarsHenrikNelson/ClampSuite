@@ -9,9 +9,8 @@ on how to use the GUI see: :doc:`current clamp </modules/current_clamp>`.
 Background
 ~~~~~~~~~~~~
 Analyzing current clamp acquisitions can be split into two main analysis sections: acquisitions without
-spikes and those with spikes. Acquisitions with out spikes and those with spikes. Acquisitions with spikes
-can be be further divided into acquisitions that are pulses and those that are ramps. ClampSuite can analyzed
-pulses and ramps. The analyses for acquisitions without spikes includes delta v and voltage sag. The analysis 
+spikes and those with spikes. Acquisitions with out spikes and those with spikes. This section is
+about current pulses (steps). For ramps see: :doc:`current ramp methods </analysis_methods/ramp_methods>`. The analyses for acquisitions without spikes includes delta v and voltage sag. The analysis 
 acquisitions with spikes includes spike threshold, rheobase, spike frequency, spike frequency adaptation,
 spike half-width, spike velocity, peak spike voltage and after-hyperpolarization potential. I will walk through
 each of the analysis sections. The analysis sections occur in the order that ClampSuite analyzes the data.

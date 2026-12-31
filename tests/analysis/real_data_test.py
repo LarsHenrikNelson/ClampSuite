@@ -19,6 +19,8 @@ from clampsuite.analysis.current_clamp.epoch import CurrentClampConfig
 from clampsuite.analysis.evoked.epoch import EvokedPSCConfig
 from clampsuite.analysis.postsynaptic.acq import PostSynapticAcquisitionConfig
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig
+from clampsuite.analysis.ramp.acq import RampAcquisitionConfig
+from clampsuite.analysis.ramp.epoch import RampConfig
 from clampsuite.functions.evoked_psc import EvokedPSC
 from clampsuite.functions.lfp import evoked
 from clampsuite.loader import AcquisitionData, ScanImageLoader
@@ -54,12 +56,21 @@ def load(files, preprocessor) -> list[AcquisitionData]:
 
 @pytest.fixture(scope="module")
 def current_clamp_tables(msn_current_clamp_experiment):
-    """New results with the settings of the old analysis (its YAML on GIN)."""
+    """New step results with the settings of the old analysis (its YAML on GIN)."""
     files, _ = msn_current_clamp_experiment
     config = CurrentClampAcquisitionConfig(
         min_spike_voltage=-15, threshold_method="third_derivative"
     )
     return analyze(files, CurrentClampConfig(acquisition_config=config))
+
+
+@pytest.fixture(scope="module")
+def ramp_tables(msn_current_clamp_experiment):
+    files, _ = msn_current_clamp_experiment
+    config = RampAcquisitionConfig(
+        min_spike_voltage=-15, threshold_method="third_derivative"
+    )
+    return analyze(files, RampConfig(acquisition_config=config))
 
 
 def by_acquisition(tables) -> pd.DataFrame:
@@ -73,11 +84,14 @@ def by_acquisition(tables) -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def old_and_new(msn_current_clamp_experiment, current_clamp_tables):
+    """The 52 step recordings; 53-56 are ramps."""
     _, xlsx = msn_current_clamp_experiment
     old = pd.read_excel(xlsx, sheet_name="Raw data").set_index("Acquisition")
     old = old.sort_index()
+    assert list(old.index[old["Ramp"] != 0]) == [53, 54, 55, 56]
+    old = old[old["Ramp"] == 0]
     new = by_acquisition(current_clamp_tables)
-    assert list(old.index) == list(new.index) == list(range(1, 57))
+    assert list(old.index) == list(new.index) == list(range(1, 53))
     return old, new
 
 
@@ -90,12 +104,8 @@ def test_current_clamp_epochs_and_pulses_match_old_results(old_and_new):
 def test_current_clamp_spike_counts_match_old_results(old_and_new):
     old, new = old_and_new
     assert new["Spikes"].tolist() == old["Num spikes"].fillna(0).tolist()
-    assert (new["Spikes"] > 0).sum() == 25
-    # Ramp rates differ (21-23 vs 8-9 Hz), so only step sweeps are compared.
-    steps = old["Ramp"] == 0
-    np.testing.assert_allclose(
-        new.loc[steps, "Freq (Hz)"], old.loc[steps, "Hertz"].fillna(0)
-    )
+    assert (new["Spikes"] > 0).sum() == 21
+    np.testing.assert_allclose(new["Freq (Hz)"], old["Hertz"].fillna(0))
 
 
 def test_current_clamp_first_spikes_match_old_results(old_and_new):
@@ -104,11 +114,10 @@ def test_current_clamp_first_spikes_match_old_results(old_and_new):
     old, new = old[spiking], new[spiking]
     np.testing.assert_allclose(new["Peak (mV)"], old["Spike peak volt (mV)"])
     np.testing.assert_allclose(new["HW (ms)"], old["Spike width (ms)"], atol=0.05)
-    # Thresholds are close, not equal; on the slow ramps they differ more.
-    steps = old["Ramp"] == 0
+    # Thresholds are close, not equal.
     np.testing.assert_allclose(
-        new.loc[steps, "Threshold (mV)"],
-        old.loc[steps, "Spike threshold (mV)"],
+        new["Threshold (mV)"],
+        old["Spike threshold (mV)"],
         rtol=0,
         atol=1.5,
     )
@@ -135,15 +144,45 @@ def test_current_clamp_passive_properties_match_old_results(
     assert epoch["Rheobase (pA)"] == old_epoch["Rheobase (pA)"] == 187.5
 
 
-def test_ramp_rheobase_matches_old_results(old_and_new, msn_current_clamp_experiment):
-    files, _ = msn_current_clamp_experiment
-    old, _ = old_and_new
-    tables = analyze(files[52:], CurrentClampConfig())
-    row = tables[2]["Epoch Parameters"].iloc[0]
+def test_step_resistance_uses_currents_up_to_zero(current_clamp_tables):
+    row = current_clamp_tables[1]["Epoch Parameters"].iloc[0]
+    assert row["Delta V (mV) Membrane Resistance"] == pytest.approx(96.25, abs=0.1)
+
+
+def test_ramps_match_old_results(ramp_tables, msn_current_clamp_experiment):
+    _, xlsx = msn_current_clamp_experiment
+    old = pd.read_excel(xlsx, sheet_name="Raw data").set_index("Acquisition")
+    old = old.sort_index().loc[53:56]
+    assert list(ramp_tables) == [2]
+    new = by_acquisition(ramp_tables)
+    assert list(new.index) == list(old.index)
+    assert new["Spike Count"].tolist() == old["Num spikes"].tolist()
+    np.testing.assert_allclose(new["Peak (mV)"], old["Spike peak volt (mV)"])
+    # The old rate was spikes / time from the first threshold to the ramp end (4 s).
+    old_rate = new["Spike Count"] / (4 - new["Threshold (ms)"] / 1000)
+    np.testing.assert_allclose(old_rate, old["Hertz"], rtol=0.01)
     # Thresholds may move by a few samples (1 ms is 0.08 pA).
-    expected = old["Ramp rheobase (pA)"].loc[53:56].mean()
-    assert row["Rheobase (pA)"] == pytest.approx(expected, abs=0.2)
-    assert row[["FI Max Value", "FI Midpoint", "FI Slope", "FI Offset"]].isna().all()
+    np.testing.assert_allclose(
+        new["Rheobase (pA)"], old["Ramp rheobase (pA)"], rtol=0, atol=0.5
+    )
+
+
+def test_ramp_default_settings(msn_current_clamp_experiment):
+    files, _ = msn_current_clamp_experiment
+    tables = analyze(files[52:], RampConfig())[2]
+    acqs = tables["Acq Parameters"]
+    assert acqs["Spike Count"].tolist() == [30, 30, 29, 34]
+    for column, expected, atol in [
+        ("Rheobase (pA)", [193.0, 186.7, 191.2, 177.0], 0.1),
+        ("Mean Rate (Hz)", [22.19, 21.15, 21.14, 21.96], 0.01),
+        ("Ramp Speed (pA/s)", [81.08] * 4, 0.01),
+        ("Resistance (MOhm)", [119, 119, 126, 131], 1),
+        ("Mem Tau (ms)", [11.7, 13.0, 12.3, 14.6], 0.1),
+        ("Lag (pA)", [0.95, 1.06, 1.00, 1.19], 0.01),
+    ]:
+        np.testing.assert_allclose(acqs[column], expected, rtol=0, atol=atol)
+    row = tables["Epoch Parameters"].iloc[0]
+    assert row["Rheobase (pA)"] == pytest.approx(187.0, abs=0.1)
 
 
 def test_current_clamp_default_settings_find_the_same_spikes(

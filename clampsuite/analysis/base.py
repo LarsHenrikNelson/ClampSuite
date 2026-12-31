@@ -126,6 +126,14 @@ class BaseEpochAnalysis(ABC, Generic[ConfigT]):
     @abstractmethod
     def analysis_key() -> str: ...
 
+    @classmethod
+    def accepts(cls, acq_data: AcquisitionData) -> bool:
+        """Whether this analysis can analyze an acquisition.
+
+        ``ExpManager`` leaves out acquisitions that are not accepted.
+        """
+        return True
+
     def analyze(self):
         """Analyzes the acquistions in an epoch."""
         for key in self._acquisitions:
