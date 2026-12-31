@@ -149,7 +149,8 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C17 | Chirp and ATF writer fixes (BUG-64 to BUG-69) | C8f | ✅ 2026-12-31 |
 | C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | 🔄 2026-12-31, waits for CI and the owner's approval of the look |
-| C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a | ☐ |
+| C18 | Preprocessor fixes (BUG-70 to BUG-72), before the rest of the docs | — | ☐ |
+| C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a, C18 | ☐ |
 | C15c | Docs: LFP, loose patch and chirp examples and methods | C15a, C17 | ☐ |
 | C15d | Docs: filtering, how-to pages, missing docstrings | C15a | ☐ |
 | C15e | Docs: switch the links, retire Read the Docs | C15b–C15d | ☐ |
@@ -485,6 +486,15 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 **Done when:** both files analyze in one `ExpManager` with the `.atf` path; cutting off the zeros before the chirp does not change impedance and Q beyond a tolerance that is written down with its reason; the synthetic cells give the known impedance and Q; no −150 pA segment for these files; `write_atf` pads both ends and the data can be read back at the known position; a wrong sampling rate and a recording that is too short give a warning, the GIN files give none; CHANGELOG entry; all gates green.
 
+### C18 — Preprocessor fixes (owner request 2026-12-31; before C15b)
+
+- **BUG-70:** a default for `MedianFilter.order` that works (odd), and a clear error for an even one.
+- **BUG-71:** `FIRFilter` with `window="kaiser"` and `"gaussian"` uses `beta_sigma`; decide what happens when it is `None`.
+- **BUG-72:** `Pchip` does a real PCHIP interpolation. Its `k` has no meaning then.
+- Update the docstrings, which describe the bugs, and the CHANGELOG.
+
+**Done when:** every preprocessor runs with its default settings and every `FIRFilter` window works, both checked by tests; all gates green; the docs build passes with `-W`.
+
 ### C15a–C15e — Docs redo (owner request 2026-12-31; one session each)
 
 **Goal:** replace the old docs with a site for other labs: examples that run, methods, how-to pages and an API section. These chunks are the exception to ground rule 5. Order: C17, C15a, then the rest.
@@ -659,9 +669,9 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-67 | `loader/neo_loader.py::pulse_from_epoch` | **Fixed 2026-12-31 (C17).** Pulses are read from the epoch table even when the waveform came from a stimulus file (`nWaveformSource == 2`). The GIN chirp files get a −150 pA step from 300 to 1000 ms, but the voltage does not change there (about 18 mV expected) | C17 |
 | BUG-68 | `output/write_to_atf.py::write_atf` | **Fixed 2026-12-31 (C17).** Only the end is padded (to a multiple of 64 samples). The original writer (`046bb44`) added 1/64 of the data length at both ends; `6caa4f6` (2026-11-04) removed it as arbitrary. Clampex holds the first and last 1/64 of the sweep, so a stimulus without padding loses its start: 125 ms of an 8 s sweep. Its last value also stays on after the end of the file (measured, see C17) | C17 |
 | BUG-69 | `analysis/chirp/acq.py::z_complex` | **Fixed 2026-12-31 (C17).** With a `Resample` preprocessor the recording was resampled but the chirp was not, so sample numbers no longer matched and the impedance was wrong without a message. The chirp is now interpolated to the new rate | C17 |
-| BUG-70 | `preprocess/filter.py::MedianFilter` | **Open.** The default `order=4` always raises a `ValueError`: SciPy needs an odd window. Found while writing the API docs, which say that it must be odd | C15d |
-| BUG-71 | `preprocess/filter.py::FIRFilter` | **Open.** `window="kaiser"` and `"gaussian"` raise a `ValueError`: the window parameter `beta_sigma` is only used when `filter_type` (not `window`) is `"kaiser"`. The API docs say that both do not work yet | C15d |
-| BUG-72 | `preprocess/resample.py::Pchip` | **Open.** Makes the same spline as `BSpline`, not a PCHIP interpolation (identical output). The API docs say so | C15d |
+| BUG-70 | `preprocess/filter.py::MedianFilter` | **Open.** The default `order=4` always raises a `ValueError`: SciPy needs an odd window. Found while writing the API docs, which say that it must be odd | C18 |
+| BUG-71 | `preprocess/filter.py::FIRFilter` | **Open.** `window="kaiser"` and `"gaussian"` raise a `ValueError`: the window parameter `beta_sigma` is only used when `filter_type` (not `window`) is `"kaiser"`. The API docs say that both do not work yet | C18 |
+| BUG-72 | `preprocess/resample.py::Pchip` | **Open.** Makes the same spline as `BSpline`, not a PCHIP interpolation (identical output). The API docs say so | C18 |
 
 ## 8. Session log (append newest first)
 
@@ -678,7 +688,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - Found, not fixed: BUG-70 to BUG-72 (preprocessors).
 - Offline 785 → **792 passed**, network **44 passed**; `ruff check`, `ruff format --check`, `ty check` ✅; docs build with `-W` ✅.
 - **Left for the owner:** approve the look; push `dev_ref` and check the Docs workflow; before `main` is pushed, set Settings > Pages > Source to "GitHub Actions", otherwise the deploy job fails. Read the Docs cannot build the new site (no `requirements.txt`). Then set C15a to ✅.
-- Next chunk: **C15b**.
+- Next chunk: **C18** (owner: the preprocessor bugs come before the rest of the docs), then **C15b**.
 
 ### 2026-12-31 — C10 ✅ v0.1.0 released
 
