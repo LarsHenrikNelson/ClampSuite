@@ -63,3 +63,7 @@ You can download [test files](https://gin.g-node.org/LarsHenrikNelson/ClampSuite
 2. Create the environment with `uv sync`.
 3. Run the tests with `uv run pytest -m "not network"`. `uv run pytest -m network` downloads recordings and tests the analyses on them.
 4. Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with `uv run ty check`.
+
+## License
+
+BSD-3-Clause, see [LICENSE](https://github.com/LarsHenrikNelson/ClampSuite/blob/main/LICENSE). Versions up to 0.0.4 are under the GPLv3.

@@ -67,10 +67,11 @@ def divisor_sfa(event_times):
 
 
 def ai_sfa(event_times):
-    """Adaptation index: mean normalized difference of consecutive ISIs.
+    """Accommodation index: mean normalized difference of consecutive ISIs.
 
-    Allen Institute IPFX ``adaptation_index``
-    (https://github.com/AllenInstitute/ipfx/tree/db47e379f7f9bfac455cf2301def0319291ad361):
+    Druckmann et al. (2007). A novel multiple objective optimization framework for
+    constraining conductance-based neuron models by experimental data. Frontiers in
+    Neuroscience, 1, 7-18 (equation 3, here without skipping the first ISIs):
 
         AI = mean((ISI_{i+1} - ISI_i) / (ISI_{i+1} + ISI_i))
 
@@ -84,18 +85,14 @@ def ai_sfa(event_times):
     Returns:
         float: AI; NaN with fewer than three spikes or if every ISI is zero.
     """
-
-    if len(event_times) < 3:
-        spike_adapt = np.nan
-    else:
-        iei = np.diff(event_times)
-        if np.allclose((iei[1:] + iei[:-1]), 0.0):
-            spike_adapt = np.nan
-        else:
-            norm_diffs = (iei[1:] - iei[:-1]) / (iei[1:] + iei[:-1])
-            norm_diffs[(iei[1:] == 0) & (iei[:-1] == 0)] = 0.0
-            spike_adapt = np.nanmean(norm_diffs)
-    return spike_adapt
+    times = np.asarray(event_times, dtype=float)
+    if times.size < 3 or times[0] == times[-1]:
+        return np.nan
+    change = np.diff(times, n=2)
+    # Two consecutive ISIs together span every other spike.
+    span = times[2:] - times[:-2]
+    index = np.divide(change, span, out=np.zeros_like(span), where=span > 0)
+    return float(index.mean())
 
 
 def adaptation_index(event_times):

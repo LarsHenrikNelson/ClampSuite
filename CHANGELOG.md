@@ -26,6 +26,7 @@ do not work with this version, and many results change. Do not mix results from 
 - **Excel:** `openpyxl` and `xlsxwriter` are no longer installed. `DataFrame.to_excel` needs one of
   them.
 - **Python 3.11 or newer** is required (was 3.9). Python 3.11 to 3.15 are tested.
+- **The license is BSD-3-Clause** (was GPLv3). Version 0.0.4 stays under the GPL.
 - Removed: `functions/kde.py` and the `KDEpy` dependency.
 
 ### Results that change

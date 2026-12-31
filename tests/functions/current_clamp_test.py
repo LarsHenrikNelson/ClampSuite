@@ -638,10 +638,16 @@ def test_ai_sfa_zero_iei_train_is_nan():
 
 
 def test_ai_sfa_value():
-    event_times = np.array([0.2, 0.3, 0.5, 0.8])
-    iei = np.diff(event_times)
-    norm_diffs = (iei[1:] - iei[:-1]) / (iei[1:] + iei[:-1])
-    assert ai_sfa(event_times) == pytest.approx(np.nanmean(norm_diffs))
+    # ISIs 1, 2, 3: (1/3 + 1/5) / 2, whatever the start and the unit.
+    slowing = np.array([2, 3, 5, 8])
+    assert ai_sfa(slowing) == pytest.approx(4 / 15)
+    assert ai_sfa(slowing * 0.1 + 7) == pytest.approx(4 / 15)
+    assert ai_sfa(-slowing[::-1]) == pytest.approx(-4 / 15)
+
+
+def test_ai_sfa_counts_pairs_of_zero_intervals_as_zero():
+    # ISIs 0, 0, 1: (0 + 1) / 2.
+    assert ai_sfa(np.array([1, 1, 1, 2])) == pytest.approx(0.5)
 
 
 def test_adaptation_index():

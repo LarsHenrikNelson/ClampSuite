@@ -41,7 +41,7 @@ def presence(
     max_time: float | None = None,
     nbins: int = 10,
 ) -> Presence:
-    """Modified version of the Allen Institute's spike presence ratio.
+    """How evenly the spikes are spread over the recording.
 
     The recording is split into ``nbins`` equal bins. Besides the fraction of bins
     containing a spike, a regression of the spike counts against the bin number
