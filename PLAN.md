@@ -100,6 +100,7 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | The docs explain the methods of ClampSuite themselves. The [Patch Clamp Handbook](https://larshenriknelson.github.io/PatchClampHandbook/) is further reading only | Owner: the handbook is a general manual, independent of any analysis package |
 | 2026-12-31 | `write_atf` pads the start and the end of the stimulus (C17) | Owner, confirmed with a model cell: the first and last 1/64 of the sweep are at the holding level (C17). Reverses the padding change of `6caa4f6` |
 | 2026-12-31 | Chirp: the impedance is averaged over neighboring frequencies with a 2 Hz Hann window (`smooth_hz`), after subtracting the mean of the whole trace. Q, resonance frequency and peak are reported per sweep, and per epoch from the pooled spectra of the accepted sweeps | Owner, after the comparison in the C17 log entry. Known cost: sharp resonances read too low (Q 3.2 gives 3.0 to 3.1; 2.0 with a width of 2.5 Hz gives 1.8). The reference of Q stays the lowest frequency above `f0` |
+| 2026-12-31 | C17 goes into v0.1.0 | Owner. The release lists the chirp analysis as new |
 
 ## 4. Command reference
 
@@ -693,7 +694,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - Owner request. Order: **C17**, then C15a. Three decision-log rows; BUG-64 to BUG-67 found while testing the owner's new chirp recordings on GIN. BUG-68: the owner wants `write_atf` to pad the start and the end.
 - Checked for the docs: MyST-NB runs the evoked PSC example with plot and table and builds with `-W` in the Shibuya, PyData and Furo themes.
 - Checked for the chirp: the `.atf` and the recordings line up without cutting anything (see C17).
-- Open: whether C17 goes into v0.1.0. Recommended, because the release lists the chirp analysis as new.
+- Open: whether C17 goes into v0.1.0. Recommended, because the release lists the chirp analysis as new. _(Decided the same day: yes, see the decision log.)_
 
 ### 2026-12-31 — PLAN amendment: C15 (docs redo) and C16 (spike selection for `ai_sfa`) added (no chunk executed)
 
