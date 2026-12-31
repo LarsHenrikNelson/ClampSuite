@@ -1,8 +1,8 @@
 # ClampSuite <img src="https://raw.githubusercontent.com/LarsHenrikNelson/ClampSuite/main/docs/source/images/logo.png" width="100" title="clampsuite" align="right">
 
-ClampSuite (v0.1.0) is a Python package for analyzing slice electrophysiology data. It reads ScanImage (.mat) and Axon (.abf) files, and files saved by older versions of ClampSuite (.json). If you have a file type that is not supported, please send me some files and I can probably add support.
+ClampSuite (v0.1.1) is a Python package for analyzing slice electrophysiology data. It reads ScanImage (.mat) and Axon (.abf) files, and files saved by older versions of ClampSuite (.json). If you have a file type that is not supported, please send me some files and I can probably add support.
 
-**Version 0.1.0 has no GUI.** You use it from Python scripts or notebooks. The GUI is being rebuilt as a separate package, `clampsuitegui`. The last version with the old GUI is 0.0.4 (`pip install clampsuite==0.0.4`). Scripts written for 0.0.4 do not work with 0.1.0, see the [changelog](https://github.com/LarsHenrikNelson/ClampSuite/blob/main/CHANGELOG.md).
+**ClampSuite has no GUI since version 0.1.0.** You use it from Python scripts or notebooks. The GUI is being rebuilt as a separate package, `clampsuitegui`. The last version with the old GUI is 0.0.4 (`pip install clampsuite==0.0.4`). Scripts written for 0.0.4 do not work with 0.1.0 or later, see the [changelog](https://github.com/LarsHenrikNelson/ClampSuite/blob/main/CHANGELOG.md).
 
 ## Analyses
 

@@ -36,6 +36,23 @@ def test_pchip_upsamples():
     assert np.allclose(out[::4], data, atol=1e-8)
 
 
+def test_pchip_k_is_deprecated():
+    data = slow_sine(200)
+    expected = Pchip(order=3)(data, FS)
+    with pytest.warns(FutureWarning, match="removed in a future release") as record:
+        by_name = Pchip(k=5, order=3)
+    assert record[0].filename.endswith("test_resample.py")
+    with pytest.warns(FutureWarning):
+        by_position = Pchip(5, 3)
+    assert np.array_equal(by_name(data, FS), expected)
+    assert np.array_equal(by_position(data, FS), expected)
+
+
+def test_pchip_without_k_does_not_warn(recwarn):
+    Pchip()
+    assert not recwarn
+
+
 def test_pchip_does_not_overshoot():
     # BUG-72: Pchip was the same spline as BSpline, which rings around a step.
     data = np.r_[np.zeros(20), np.ones(20), 0.0]

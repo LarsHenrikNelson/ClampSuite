@@ -1,15 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 ### Added
 
 - `sample_data` downloads example recordings, for example `sample_data("msn_mepsc")`.
 - New documentation with examples that run.
 
-### Breaking changes
+### Deprecated
 
-- `Pchip` has no setting `k` any more. PCHIP is always cubic.
+- The setting `k` of `Pchip` is ignored and gives a warning, because PCHIP is always cubic. It will be
+  removed in a future release.
 
 ### Fixed
 
@@ -19,6 +20,8 @@
   standard deviation in samples; without it, a beta of 5.65 or `(order - 1) / 5` is used.
 - `Pchip` makes a PCHIP interpolation, which does not overshoot. It made the same spline as
   `BSpline`, so **results with `Pchip` change**.
+- `Mean` and `Median` (detrending) use the whole trace by default, also below a sampling rate of
+  1000 Hz. The last part of the trace was left out there.
 
 ## 0.1.0
 

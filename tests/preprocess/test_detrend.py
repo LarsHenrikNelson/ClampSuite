@@ -1,6 +1,7 @@
 """Detrend preprocessor tests (CHUNK-3), including ``get_baseline`` (BUG-08)."""
 
 import numpy as np
+import pytest
 
 from clampsuite.preprocess.detrend import (
     ExpDecay,
@@ -45,6 +46,16 @@ def test_median_detrend():
     assert np.allclose(result, data - 5.0, atol=1e-6)
     assert proc.baseline_ is not None
     assert np.allclose(proc.baseline_, 5.0)
+
+
+@pytest.mark.parametrize("fs", [100.0, 500.0, 10000.0])
+@pytest.mark.parametrize("step, func", [(Mean, np.mean), (Median, np.median)])
+def test_default_end_is_the_end_of_the_trace(step, func, fs):
+    # BUG-73: below 1000 Hz the last part of the trace was left out.
+    data = np.arange(1000.0) ** 2
+    proc = step(start=50)
+    proc(data, fs)
+    assert np.allclose(proc.baseline_, func(data[int(0.05 * fs) :]))
 
 
 def test_exp_decay_single():

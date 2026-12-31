@@ -33,12 +33,8 @@ class Mean(Detrend):
     name: ClassVar[str] = "mean"
 
     def __call__(self, array: np.ndarray, fs: float) -> np.ndarray:
-        if self.end == 0:
-            end = array.shape[-1]
-        else:
-            end = self.end
         start = int(self.start * fs / 1000)
-        end = int(end * fs / 1000)
+        end = array.shape[-1] if self.end == 0 else int(self.end * fs / 1000)
         self.baseline_ = np.mean(array[start:end], axis=-1, keepdims=True)
         return array - self.baseline_
 
@@ -59,12 +55,8 @@ class Median(Detrend):
     name: ClassVar[str] = "median"
 
     def __call__(self, array: np.ndarray, fs: float) -> np.ndarray:
-        if self.end == 0:
-            end = array.shape[-1]
-        else:
-            end = self.end
         start = int(self.start * fs / 1000)
-        end = int(end * fs / 1000)
+        end = array.shape[-1] if self.end == 0 else int(self.end * fs / 1000)
         self.baseline_ = np.median(array[start:end], axis=-1, keepdims=True)
         return array - self.baseline_
 

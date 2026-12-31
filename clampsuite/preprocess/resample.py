@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+import warnings
+from dataclasses import InitVar, dataclass
 from typing import ClassVar
 
 import numpy as np
@@ -54,12 +55,24 @@ class Pchip(Resample):
     have its value.
 
     Attributes:
+        k: Deprecated and ignored, because PCHIP is always cubic. Passing it gives a
+            ``FutureWarning``. It will be removed in a future release.
         order: Factor of the sampling rate.
     """
 
+    k: InitVar[int | None] = None
     order: int = 4
 
     name: ClassVar[str] = "pchip_spline"
+
+    def __post_init__(self, k: int | None):
+        if k is not None:
+            warnings.warn(
+                "The setting k of Pchip is ignored, because PCHIP is always cubic. "
+                "It will be removed in a future release.",
+                FutureWarning,
+                stacklevel=3,
+            )
 
     @property
     def fs_multiplier(self):

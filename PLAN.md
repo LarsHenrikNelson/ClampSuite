@@ -13,7 +13,7 @@
 | Item | Value |
 |---|---|
 | Package | `clampsuite` (repo: ClampSuite) |
-| Version | `0.1.0` in `clampsuite/__init__.py` (single source; `docs/source/conf.py` reads it. PyPI latest is **0.0.4**; versioning decision 2026-12-01) |
+| Version | `0.1.1` in `clampsuite/__init__.py` (single source; `docs/source/conf.py` reads it. PyPI latest is **0.0.4**; versioning decision 2026-12-01) |
 | Architecture | 3 tiers: `functions/` (pure computation) → class tier (`loader/`, `preprocess/`, `analysis/`, `manager/`, `output/`). The GUI is a separate package, `clampsuitegui` (`../clampsuitegui`, since C9a) |
 | Registries | `AnalysisRegistry` (`clampsuite/analysis/registry.py`), `PreprocessorRegistry` (`clampsuite/preprocess/base.py`) — dataclass-config driven, keys like `"current_clamp"`, `"chirp"` |
 | Loaders | `ScanImageLoader` (.mat), `JSONLoader` (.json), `ABFLoader` (.abf via neo) |
@@ -101,7 +101,8 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | `write_atf` pads the start and the end of the stimulus (C17) | Owner, confirmed with a model cell: the first and last 1/64 of the sweep are at the holding level (C17). Reverses the padding change of `6caa4f6` |
 | 2026-12-31 | Chirp: the impedance is averaged over neighboring frequencies with a 2 Hz Hann window (`smooth_hz`), after subtracting the mean of the whole trace. Q, resonance frequency and peak are reported per sweep, and per epoch from the pooled spectra of the accepted sweeps | Owner, after the comparison in the C17 log entry. Known cost: sharp resonances read too low (Q 3.2 gives 3.0 to 3.1; 2.0 with a width of 2.5 Hz gives 1.8). The reference of Q stays the lowest frequency above `f0` |
 | 2026-12-31 | C17 goes into v0.1.0 | Owner. The release lists the chirp analysis as new |
-| 2026-12-31 | C18 details: `MedianFilter.order` is 5 by default and an even one raises; `FIRFilter.beta_sigma=None` is a beta of 5.65 (60 dB) for `kaiser` and an SD of `(order - 1) / 5` samples for `gaussian`; `Pchip` has no `k` and holds the last sample instead of extrapolating | Chosen by Claude, not reviewed by the owner yet. Measurements in the C18 log entry. Removing `k` is a breaking change, so by the versioning decision the next release is 0.2.0 |
+| 2026-12-31 | C18 details: `MedianFilter.order` is 5 by default and an even one raises; `FIRFilter.beta_sigma=None` is a beta of 5.65 (60 dB) for `kaiser` and an SD of `(order - 1) / 5` samples for `gaussian`; `Pchip` holds the last sample instead of extrapolating | Chosen by Claude, not reviewed by the owner yet. Measurements in the C18 log entry |
+| 2026-12-31 | `Pchip` still accepts `k`, ignores it and gives a `FutureWarning` that it will be removed. The next release is 0.1.1 | Owner. Removing it now would be a breaking change and need 0.2.0 |
 
 ## 4. Command reference
 
@@ -673,11 +674,17 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-70 | `preprocess/filter.py::MedianFilter` | **Fixed 2026-12-31 (C18).** The default `order=4` always raises a `ValueError`: SciPy needs an odd window. Found while writing the API docs, which say that it must be odd | C18 |
 | BUG-71 | `preprocess/filter.py::FIRFilter` | **Fixed 2026-12-31 (C18).** `window="kaiser"` and `"gaussian"` raise a `ValueError`: the window parameter `beta_sigma` is only used when `filter_type` (not `window`) is `"kaiser"`. The API docs say that both do not work yet | C18 |
 | BUG-72 | `preprocess/resample.py::Pchip` | **Fixed 2026-12-31 (C18).** Makes the same spline as `BSpline`, not a PCHIP interpolation (identical output). The API docs say so | C18 |
-| BUG-73 | `preprocess/detrend.py::Mean`, `Median` | **Open.** With `end=0` the number of samples is used as a time in ms. Harmless from 1000 Hz up, because the slice stops at the end of the trace; below that the last part of the trace is left out of the baseline. Found by reading the code during C18 | — |
+| BUG-73 | `preprocess/detrend.py::Mean`, `Median` | **Fixed 2026-12-31.** With `end=0` the number of samples is used as a time in ms. Harmless from 1000 Hz up, because the slice stops at the end of the trace; below that the last part of the trace is left out of the baseline. Found by reading the code during C18 | — |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C18 follow-up: BUG-73, `Pchip(k=...)`, version 0.1.1 ✅
+
+- Owner request. **BUG-73** fixed. `k` of `Pchip` is an `InitVar`: accepted by name and as first position, not a field any more. Remove it in a release that may break scripts (0.2.0).
+- **Packaging:** `uv build --wheel` copies old files from the local `build/` folder (44 files of the old GUI) into the wheel. Plain `uv build` makes the wheel from the sdist and is clean. Use that for PyPI.
+- Offline 826 → **834 passed**, network **44 passed**, coverage 96 %; `ruff check`, `ruff format --check`, `ty check` ✅; docs build with `-W` ✅.
 
 ### 2026-12-31 — C18 ✅
 
