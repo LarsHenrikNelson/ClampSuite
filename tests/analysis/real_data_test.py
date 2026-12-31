@@ -4,9 +4,8 @@ Current clamp is compared with the results the old ClampSuite (0.0.5) saved for
 the same 56 recordings. There are no old results for the mEPSC set, so those
 tests check the screening criteria, the event direction and the event counts.
 
-``lfp`` and ``evoked_psc`` are registered but not implemented yet. The olfp,
-oepsc and paired-pulse recordings therefore test the functions those classes
-will be built from.
+``lfp`` is registered but not implemented yet. The olfp recordings therefore test
+the functions that class will be built from.
 """
 
 from types import SimpleNamespace
@@ -17,9 +16,10 @@ import pytest
 
 from clampsuite.analysis.current_clamp.acq import CurrentClampAcquisitionConfig
 from clampsuite.analysis.current_clamp.epoch import CurrentClampConfig
+from clampsuite.analysis.evoked.epoch import EvokedPSCConfig
 from clampsuite.analysis.postsynaptic.acq import PostSynapticAcquisitionConfig
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig
-from clampsuite.functions.evoked_psc import iterative_peak_window
+from clampsuite.functions.evoked_psc import EvokedPSC, iterative_peak_window
 from clampsuite.functions.lfp import evoked
 from clampsuite.loader import AcquisitionData, ScanImageLoader
 from clampsuite.manager import ExpManager
@@ -197,7 +197,7 @@ def test_mepscs_are_inward(msn_mepsc_data_scanimage):
     assert counts[False] > 5 * counts[True]
 
 
-# --- Evoked responses (functions only) --------------------------------------
+# --- Evoked responses -------------------------------------------------------
 
 
 def test_oepsc_peaks(oepsc_data_scanimage):
@@ -243,6 +243,57 @@ def test_paired_pulse_depression_recovers(paired_pulse_data_scanimage):
     assert [len(i) for i in ratios.values()] == [5, 5]
     assert max(ratios[100.0]) < min(ratios[200.0])
     assert max(ratios[200.0]) < 1
+
+
+def test_evoked_psc_epoch_with_both_directions(oepsc_data_scanimage):
+    tables = analyze(oepsc_data_scanimage, EvokedPSCConfig(), PSC_LOWPASS)[1]
+    pulses = tables["Pulse Parameters"].set_index("Acq Number")
+    assert (pulses["Direction"].loc[:5] == "negative").all()
+    assert (pulses["Direction"].loc[6:] == "positive").all()
+    assert not pulses["Failure"].any()
+    assert pulses["Latency (ms)"].between(3, 7).all()
+    # The inward decays have a slow component that one exponential misses.
+    assert (pulses["Decay r2"] > 0.88).all()
+    epoch = tables["Epoch Parameters"].set_index("Direction")
+    assert epoch["Acquisitions"].tolist() == [5, 5]
+    assert epoch.loc["negative", "Amplitude (pA)"] == pytest.approx(590, abs=15)
+    assert epoch.loc["positive", "Amplitude (pA)"] == pytest.approx(688, abs=15)
+    # The outward currents (NMDA) decay much more slowly.
+    assert epoch.loc["negative", "Est Tau (ms)"] == pytest.approx(13.5, abs=1.5)
+    assert epoch.loc["positive", "Est Tau (ms)"] == pytest.approx(542, abs=30)
+
+
+def test_evoked_psc_paired_pulse_ratio(paired_pulse_data_scanimage):
+    tables = analyze(paired_pulse_data_scanimage, EvokedPSCConfig(), PSC_LOWPASS)
+    ratios = {}
+    for table in tables.values():
+        second = table["Epoch Parameters"].set_index("Pulse").loc[2]
+        ratios[second["Time After First Pulse (ms)"]] = second["Amplitude Ratio"]
+        assert 5 < second["Tail (pA)"] < 30
+    assert ratios == pytest.approx({100: 0.43, 200: 0.59}, abs=0.03)
+
+
+@pytest.mark.parametrize("isi", [20, 33])
+def test_evoked_psc_tail_follows_a_real_decay(oepsc_data_scanimage, isi):
+    """A pulse that never happened: the tail must follow the measured decay better
+    than the level just before the pulse does.
+    """
+    errors = []
+    for acq in load(oepsc_data_scanimage, PSC_LOWPASS)[:5]:
+        trace = acq.acquisition
+        analysis = EvokedPSC(trace, acq.fs, [1000, 1000 + isi])
+        analysis.analyze()
+        pulse = 10000 + isi * 10
+        after = slice(pulse + 20, pulse + 300)
+        level = trace[pulse - 20 : pulse].mean()
+        errors.append(
+            [
+                np.sqrt(np.mean((t - trace[after]) ** 2))
+                for t in (analysis.tail()[after], level)
+            ]
+        )
+    tail, local = np.mean(errors, axis=0)
+    assert tail < 0.6 * local
 
 
 def test_olfp_field_potential(olfp_data_scanimage):
