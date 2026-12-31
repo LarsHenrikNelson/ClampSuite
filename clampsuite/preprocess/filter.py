@@ -102,16 +102,18 @@ class MedianFilter(Filter):
 
     Attributes:
         filter_type: Not used.
-        order: Length of the window in samples. Must be odd.
+        order: Length of the window in samples. An even number raises a ``ValueError``.
     """
 
     filter_type: str = "median"
-    order: int = 4
+    order: int = 5
 
     name: ClassVar[str] = "median"
 
     def __call__(self, array: np.ndarray, fs: float) -> np.ndarray:
         order = int(self.order)
+        if order < 1 or order % 2 == 0:
+            raise ValueError(f"order must be a positive odd number, got {self.order}.")
         filt_array = signal.medfilt(array, order)
         return filt_array
 
@@ -234,9 +236,11 @@ class FIRFilter(Filter):
         high_width: Width of the transition below ``high_pass``.
         low_pass: Frequencies below it are kept.
         low_width: Width of the transition above ``low_pass``.
-        window: Window of the design. ``"kaiser"`` and ``"gaussian"`` need a parameter
-            and do not work yet.
-        beta_sigma: Not used with these types.
+        window: Window of the design.
+        beta_sigma: Shape of the ``"kaiser"`` window (beta) or standard deviation of
+            the ``"gaussian"`` window in samples. The other windows do not use it.
+            ``None`` uses a beta of 5.65, which is made for an attenuation of 60 dB,
+            or a standard deviation of ``(order - 1) / 5``.
     """
 
     filter_type: Literal["fir", "fir_zero"] = "fir_zero"
@@ -250,6 +254,23 @@ class FIRFilter(Filter):
 
     name: ClassVar[str] = "fir"
 
+    def _window(self) -> str | tuple[str, float]:
+        """Window for SciPy, with its parameter if it needs one."""
+        if self.window == "kaiser":
+            if self.beta_sigma is None:
+                return ("kaiser", float(signal.kaiser_beta(60)))
+            return ("kaiser", self.beta_sigma)
+        if self.window == "gaussian":
+            if self.beta_sigma is None:
+                return ("gaussian", (self.order - 1) / 5)
+            if self.beta_sigma <= 0:
+                raise ValueError(
+                    "beta_sigma must be greater than 0 for a gaussian window, "
+                    f"got {self.beta_sigma}."
+                )
+            return ("gaussian", self.beta_sigma)
+        return self.window
+
     def __call__(self, array: np.ndarray, fs: float):
         if self.high_pass is None and self.low_pass is None:
             raise ValueError("High_pass or low_pass or both must be provided.")
@@ -261,12 +282,7 @@ class FIRFilter(Filter):
             filt_func = signal.filtfilt
         else:
             filt_func = zero_phase_convolve
-        if self.beta_sigma is not None and self.filter_type == "kaiser":
-            window = (self.filter_type, self.beta_sigma)
-        elif self.beta_sigma is None and self.filter_type == "kaiser":
-            window = ("kaiser", signal.kaiser_beta(-60))
-        else:
-            window = self.window
+        window = self._window()
         if self.high_pass is not None and self.low_pass is not None:
             filt = signal.firwin2(
                 self.order,

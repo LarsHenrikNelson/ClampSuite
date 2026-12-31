@@ -47,14 +47,16 @@ class BSpline(Resample):
 @register_preprocessor
 @dataclass
 class Pchip(Resample):
-    """Increase the sampling rate. At the moment the same as :class:`BSpline`.
+    """Increase the sampling rate with a monotonic cubic interpolation (PCHIP).
+
+    Unlike :class:`BSpline` it does not overshoot: the new samples are always between
+    the two neighboring recorded samples. The new samples after the last recorded one
+    have its value.
 
     Attributes:
-        k: Degree of the spline.
         order: Factor of the sampling rate.
     """
 
-    k: int = 3
     order: int = 4
 
     name: ClassVar[str] = "pchip_spline"
@@ -66,8 +68,9 @@ class Pchip(Resample):
     def __call__(self, array: np.ndarray, fs: float) -> np.ndarray:
         x = np.arange(array.size) / fs
         x_new = np.arange(array.size * self.order) / (fs * self.order)
-        bspline = interpolate.make_interp_spline(x, array, k=self.k)
-        return bspline(x_new)
+        # An extrapolated cubic could leave the range of the data.
+        x_new = np.minimum(x_new, x[-1])
+        return interpolate.PchipInterpolator(x, array)(x_new)
 
 
 @register_preprocessor

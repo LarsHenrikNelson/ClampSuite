@@ -29,11 +29,23 @@ def test_bspline_upsamples():
 
 def test_pchip_upsamples():
     data = slow_sine()
-    proc = Pchip(k=3, order=4)
+    proc = Pchip(order=4)
     out = proc(data, FS)
     assert out.size == data.size * 4
     assert proc.fs_multiplier == 4
     assert np.allclose(out[::4], data, atol=1e-8)
+
+
+def test_pchip_does_not_overshoot():
+    # BUG-72: Pchip was the same spline as BSpline, which rings around a step.
+    data = np.r_[np.zeros(20), np.ones(20), 0.0]
+    out = Pchip(order=4)(data, FS)
+    assert out.min() >= -1e-12  # rounding
+    assert out.max() <= 1 + 1e-12
+    assert np.all(np.diff(out[:80]) >= -1e-12)
+    assert np.allclose(out[-4:], data[-1], atol=1e-12)
+    spline = BSpline(order=4)(data, FS)
+    assert spline[:160].max() > 1.05
 
 
 # -------------------------------------------------------- decimate -------

@@ -5,8 +5,11 @@ preservation, pass/stop band amplitudes of known tones, and (where
 relevant) zero-phase behavior.
 """
 
+from typing import get_args
+
 import numpy as np
 import pytest
+from scipy import signal
 
 from clampsuite.preprocess.filter import (
     EWMAFilter,
@@ -17,6 +20,7 @@ from clampsuite.preprocess.filter import (
     RemezFilter,
     SavgolFilter,
     WienerFilter,
+    Windows,
     check_fir_filter_input,
     check_iir_filter_input,
 )
@@ -145,6 +149,39 @@ def test_fir_requires_cutoff():
         )
 
 
+@pytest.mark.parametrize("window", get_args(Windows))
+def test_fir_every_window(window):
+    data = sine_mix(freqs=((5, 1.0), (1500, 1.0)))
+    out = FIRFilter(window=window)(data, FS)
+    assert out.shape == data.shape
+    assert tone_amplitude(out, 5) == pytest.approx(1, abs=0.02)
+    assert tone_amplitude(out, 1500) < 0.001
+
+
+@pytest.mark.parametrize("window, default", [("kaiser", 5.65326), ("gaussian", 60.0)])
+def test_fir_beta_sigma(window, default):
+    # BUG-71: the parameter was ignored and both windows raised.
+    impulse = np.zeros(1001)
+    impulse[500] = 1.0
+
+    def response(beta_sigma):
+        filt = FIRFilter(filter_type="fir", window=window, beta_sigma=beta_sigma)
+        return filt(impulse, FS)
+
+    for value in (default, 20.0):
+        expected = signal.firwin2(
+            301, [0, 500, 700, FS / 2], [1, 1, 0, 0], window=(window, value), fs=FS
+        )
+        assert np.allclose(response(value)[350:651], expected)
+    assert np.allclose(response(None), response(default), atol=1e-6)
+    assert not np.allclose(response(None), response(20.0), atol=1e-4)
+
+
+def test_fir_gaussian_needs_positive_sigma():
+    with pytest.raises(ValueError, match="greater than 0"):
+        FIRFilter(window="gaussian", beta_sigma=0)(sine_mix(), FS)
+
+
 # -------------------------------------------------------------- Remez ----
 def test_remez_lowpass():
     data = sine_mix()
@@ -247,6 +284,12 @@ def test_median_accepts_float_order():
     # input is intentional.
     out = MedianFilter(order=5.0)(data, FS)  # ty: ignore[invalid-argument-type]
     assert out.shape == data.shape
+
+
+@pytest.mark.parametrize("order", [4, 0, -3])
+def test_median_rejects_bad_order(order):
+    with pytest.raises(ValueError, match="positive odd number"):
+        MedianFilter(order=order)(sine_mix(), FS)
 
 
 # ------------------------------------------------------------ NoFilter ----

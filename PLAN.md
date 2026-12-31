@@ -101,6 +101,7 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | `write_atf` pads the start and the end of the stimulus (C17) | Owner, confirmed with a model cell: the first and last 1/64 of the sweep are at the holding level (C17). Reverses the padding change of `6caa4f6` |
 | 2026-12-31 | Chirp: the impedance is averaged over neighboring frequencies with a 2 Hz Hann window (`smooth_hz`), after subtracting the mean of the whole trace. Q, resonance frequency and peak are reported per sweep, and per epoch from the pooled spectra of the accepted sweeps | Owner, after the comparison in the C17 log entry. Known cost: sharp resonances read too low (Q 3.2 gives 3.0 to 3.1; 2.0 with a width of 2.5 Hz gives 1.8). The reference of Q stays the lowest frequency above `f0` |
 | 2026-12-31 | C17 goes into v0.1.0 | Owner. The release lists the chirp analysis as new |
+| 2026-12-31 | C18 details: `MedianFilter.order` is 5 by default and an even one raises; `FIRFilter.beta_sigma=None` is a beta of 5.65 (60 dB) for `kaiser` and an SD of `(order - 1) / 5` samples for `gaussian`; `Pchip` has no `k` and holds the last sample instead of extrapolating | Chosen by Claude, not reviewed by the owner yet. Measurements in the C18 log entry. Removing `k` is a breaking change, so by the versioning decision the next release is 0.2.0 |
 
 ## 4. Command reference
 
@@ -149,7 +150,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C17 | Chirp and ATF writer fixes (BUG-64 to BUG-69) | C8f | ✅ 2026-12-31 |
 | C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | ✅ 2026-12-31 |
-| C18 | Preprocessor fixes (BUG-70 to BUG-72), before the rest of the docs | — | ☐ |
+| C18 | Preprocessor fixes (BUG-70 to BUG-72), before the rest of the docs | — | ✅ 2026-12-31 |
 | C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a, C18 | ☐ |
 | C15c | Docs: LFP, loose patch and chirp examples and methods | C15a, C17 | ☐ |
 | C15d | Docs: filtering, how-to pages, missing docstrings | C15a | ☐ |
@@ -486,7 +487,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 **Done when:** both files analyze in one `ExpManager` with the `.atf` path; cutting off the zeros before the chirp does not change impedance and Q beyond a tolerance that is written down with its reason; the synthetic cells give the known impedance and Q; no −150 pA segment for these files; `write_atf` pads both ends and the data can be read back at the known position; a wrong sampling rate and a recording that is too short give a warning, the GIN files give none; CHANGELOG entry; all gates green.
 
-### C18 — Preprocessor fixes (owner request 2026-12-31; before C15b)
+### C18 — Preprocessor fixes ✅ (owner request 2026-12-31; before C15b)
 
 - **BUG-70:** a default for `MedianFilter.order` that works (odd), and a clear error for an even one.
 - **BUG-71:** `FIRFilter` with `window="kaiser"` and `"gaussian"` uses `beta_sigma`; decide what happens when it is `None`.
@@ -669,13 +670,24 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-67 | `loader/neo_loader.py::pulse_from_epoch` | **Fixed 2026-12-31 (C17).** Pulses are read from the epoch table even when the waveform came from a stimulus file (`nWaveformSource == 2`). The GIN chirp files get a −150 pA step from 300 to 1000 ms, but the voltage does not change there (about 18 mV expected) | C17 |
 | BUG-68 | `output/write_to_atf.py::write_atf` | **Fixed 2026-12-31 (C17).** Only the end is padded (to a multiple of 64 samples). The original writer (`046bb44`) added 1/64 of the data length at both ends; `6caa4f6` (2026-11-04) removed it as arbitrary. Clampex holds the first and last 1/64 of the sweep, so a stimulus without padding loses its start: 125 ms of an 8 s sweep. Its last value also stays on after the end of the file (measured, see C17) | C17 |
 | BUG-69 | `analysis/chirp/acq.py::z_complex` | **Fixed 2026-12-31 (C17).** With a `Resample` preprocessor the recording was resampled but the chirp was not, so sample numbers no longer matched and the impedance was wrong without a message. The chirp is now interpolated to the new rate | C17 |
-| BUG-70 | `preprocess/filter.py::MedianFilter` | **Open.** The default `order=4` always raises a `ValueError`: SciPy needs an odd window. Found while writing the API docs, which say that it must be odd | C18 |
-| BUG-71 | `preprocess/filter.py::FIRFilter` | **Open.** `window="kaiser"` and `"gaussian"` raise a `ValueError`: the window parameter `beta_sigma` is only used when `filter_type` (not `window`) is `"kaiser"`. The API docs say that both do not work yet | C18 |
-| BUG-72 | `preprocess/resample.py::Pchip` | **Open.** Makes the same spline as `BSpline`, not a PCHIP interpolation (identical output). The API docs say so | C18 |
+| BUG-70 | `preprocess/filter.py::MedianFilter` | **Fixed 2026-12-31 (C18).** The default `order=4` always raises a `ValueError`: SciPy needs an odd window. Found while writing the API docs, which say that it must be odd | C18 |
+| BUG-71 | `preprocess/filter.py::FIRFilter` | **Fixed 2026-12-31 (C18).** `window="kaiser"` and `"gaussian"` raise a `ValueError`: the window parameter `beta_sigma` is only used when `filter_type` (not `window`) is `"kaiser"`. The API docs say that both do not work yet | C18 |
+| BUG-72 | `preprocess/resample.py::Pchip` | **Fixed 2026-12-31 (C18).** Makes the same spline as `BSpline`, not a PCHIP interpolation (identical output). The API docs say so | C18 |
+| BUG-73 | `preprocess/detrend.py::Mean`, `Median` | **Open.** With `end=0` the number of samples is used as a time in ms. Harmless from 1000 Hz up, because the slice stops at the end of the trace; below that the last part of the trace is left out of the baseline. Found by reading the code during C18 | — |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C18 ✅
+
+- **BUG-70:** default `order` 5; an even, zero or negative one raises a `ValueError` that says so.
+- **BUG-71:** the window parameter now depends on `window`. The old fallback `kaiser_beta(-60)` was wrong too: it is 0, a rectangular window. Default low-pass (301 coefficients, 500 + 200 Hz, 10 kHz), one pass, largest gain above 750 Hz: Hann −67 dB, Kaiser with beta 5.65 −70 dB, beta 0 −53 dB; Gaussian with SD `(order - 1) / 5` −56 dB, `/ 6` −48 dB, `/ 8` −38 dB.
+- **BUG-72:** `PchipInterpolator`. The `order - 1` new samples after the last recorded one have its value; `BSpline` still extrapolates there. `k` is removed.
+- New tests: every registered preprocessor with its default settings, and every `FIRFilter` window.
+- Found, not fixed: BUG-73.
+- Offline 792 → **826 passed**, network **44 passed**, coverage 96 %; `ruff check`, `ruff format --check`, `ty check` ✅; docs build with `-W` ✅.
+- Next chunk: **C15b**.
 
 ### 2026-12-31 — C15a ✅
 

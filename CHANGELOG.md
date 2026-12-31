@@ -7,6 +7,19 @@
 - `sample_data` downloads example recordings, for example `sample_data("msn_mepsc")`.
 - New documentation with examples that run.
 
+### Breaking changes
+
+- `Pchip` has no setting `k` any more. PCHIP is always cubic.
+
+### Fixed
+
+- `MedianFilter` works with its default settings. The default `order` is 5 (was 4, which always
+  raised an error), and an even `order` gives a clear error.
+- `FIRFilter` works with `window="kaiser"` and `window="gaussian"`. `beta_sigma` sets the beta or the
+  standard deviation in samples; without it, a beta of 5.65 or `(order - 1) / 5` is used.
+- `Pchip` makes a PCHIP interpolation, which does not overshoot. It made the same spline as
+  `BSpline`, so **results with `Pchip` change**.
+
 ## 0.1.0
 
 First release since 0.0.4 (March 2024). ClampSuite is now a Python library: the analyses were
