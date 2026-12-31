@@ -4,9 +4,8 @@
 
 ### Deprecated
 
-- `min_spikes` of `CurrentClampAcquisitionConfig` and `curve_fit_decay` of `PostSynapticConfig` never did
-  anything. They give a warning now and will be removed in a future release. To fit the decays of PSCs,
-  set `curve_fit_decay` in `PostSynapticAcquisitionConfig`.
+- `min_spikes` of `CurrentClampAcquisitionConfig` never did anything. It gives a warning now and will be
+  removed in a future release.
 
 ### Fixed
 

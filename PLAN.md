@@ -677,7 +677,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-73 | `preprocess/detrend.py::Mean`, `Median` | **Fixed 2026-12-31.** With `end=0` the number of samples is used as a time in ms. Harmless from 1000 Hz up, because the slice stops at the end of the trace; below that the last part of the trace is left out of the baseline. Found by reading the code during C18 | — |
 | BUG-74 | `functions/current_clamp/spike_auc.py::find_spk_auc` | **Fixed 2026-12-31.** Was: The spike `AUC` columns are in mV × samples, so they depend on the sampling rate: 446 at 10 kHz and 899 at 20 kHz (`BSpline(order=2)`) for the same spike. Found during C15b | — |
 | BUG-75 | `analysis/current_clamp/epoch.py::iv_fit` | **Fixed 2026-12-31.** Was: ScanImage recordings of 0 pA can have no pulse (a segment of 0 ms). Their baseline and delta V are NaN, and one NaN makes the I-V fit of the epoch NaN: `interneuron_current_clamp` has no membrane resistance, and 132 MΩ without the four 0 pA recordings (284, 297, 310, 323). Found during C15b | — |
-| BUG-76 | `PostSynapticConfig.curve_fit_decay`, `CurrentClampAcquisitionConfig.min_spikes` | **Fixed 2026-12-31.** Was: Settings that nothing reads. The first looks like it turns on the decay fit; only the one in `acquisition_config` does. Found during C15b | — |
+| BUG-76 | `CurrentClampAcquisitionConfig.min_spikes` | **Fixed 2026-12-31.** Was: a setting that nothing reads; deprecated. `PostSynapticConfig.curve_fit_decay` is also not read yet, but it is planned (C11a), not a bug. Found during C15b | — |
 | BUG-77 | `analysis/spikes.py::_find_rebound_spikes` | **Fixed 2026-12-31.** Was: The prominence is `int(1 * s_r_c)`, a number of samples used as mV: 10 mV at 10 kHz, 50 mV at 50 kHz. Found by reading the code during C15b | — |
 | BUG-78 | `analysis/current_clamp/epoch.py::get_epoch_features` | **Fixed 2026-12-31.** Was: Rheobase is the current of the first spiking acquisition of each cycle, not the smallest current with spikes. Wrong when the currents are not in increasing order. Found by reading the code during C15b | — |
 
@@ -688,10 +688,10 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 ### 2026-12-31 — C15b follow-up: BUG-74 to BUG-78 ✅
 
 - Owner request. **BUG-74:** areas in mV × ms, column names unchanged. **BUG-75:** `fit_iv` leaves out NaN. **BUG-77:** 10 mV at every rate, the old value at 10 kHz. **BUG-78:** smallest current with spikes per cycle; ramps still use the first spiking ramp (C9b decision).
-- **BUG-76:** owner: the settings should not be there. `min_spikes` and the epoch-level `curve_fit_decay` are `InitVar`s, like `k` of `Pchip`: not fields any more, accepted with a `FutureWarning`. Remove them in 0.2.0.
+- **BUG-76:** `min_spikes` is an `InitVar`, like `k` of `Pchip`: not a field any more, accepted with a `FutureWarning`. Remove it in 0.2.0. `PostSynapticConfig.curve_fit_decay` was deprecated by mistake in `916f06a` and is back: owner: it is for the fit of the average event, which **C11a** implements. The docstring and the PSC page say that it has no effect yet; change both in C11a.
 - Before/after comparison of every table of `msn_current_clamp`, `interneuron_current_clamp`, `msn_mepsc` and the three ABF fixtures: only the areas (10 times smaller at 10 kHz) and the I-V columns of the interneuron (NaN → 132.2 MΩ) changed.
 - The three pages of C15b and the CHANGELOG (Unreleased) are updated.
-- Offline 834 → **843 passed**, network **44 passed**, coverage 96 %; `ruff check`, `ruff format --check`, `ty check` ✅; docs build with `-W` ✅.
+- Offline 834 → **842 passed**, network **44 passed**, coverage 96 %; `ruff check`, `ruff format --check`, `ty check` ✅; docs build with `-W` ✅.
 - Next chunk: **C15c**.
 
 ### 2026-12-31 — C15b ✅

@@ -1,6 +1,5 @@
-import warnings
 from collections.abc import Mapping
-from dataclasses import InitVar, dataclass, field
+from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
@@ -30,9 +29,9 @@ class PostSynapticConfig(BaseConfig):
     Attributes:
         acquisition_config: Parameters controlling per-acquisition
             event detection and feature extraction.
-        curve_fit_decay: Deprecated and ignored. Passing it gives a
-            ``FutureWarning``. It will be removed in a future release. Set
-            ``curve_fit_decay`` in ``acquisition_config`` to fit the decays.
+        curve_fit_decay: Number of exponentials (1 or 2) to fit to the decay of the
+            average event, 0 for no fit. Not implemented yet: it has no effect. The
+            setting with the same name in ``acquisition_config`` fits every event.
     """
 
     # Acquisition-level parameters
@@ -40,16 +39,8 @@ class PostSynapticConfig(BaseConfig):
         default_factory=PostSynapticAcquisitionConfig
     )
 
-    curve_fit_decay: InitVar[Literal[0, 1, 2] | None] = None
-
-    def __post_init__(self, curve_fit_decay: Literal[0, 1, 2] | None):
-        if curve_fit_decay is not None:
-            warnings.warn(
-                "The setting curve_fit_decay of PostSynapticConfig is ignored and will "
-                "be removed in a future release. Set it in acquisition_config.",
-                FutureWarning,
-                stacklevel=3,
-            )
+    # Epoch-level parameters
+    curve_fit_decay: Literal[0, 1, 2] = 0
 
     @staticmethod
     def analysis_key() -> str:

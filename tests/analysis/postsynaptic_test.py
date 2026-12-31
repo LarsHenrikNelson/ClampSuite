@@ -390,14 +390,6 @@ def test_no_events_gives_zero_frequency(format_keys):
 # ---------------------------------------------------------------------------
 
 
-def test_epoch_curve_fit_decay_is_deprecated():
-    """Only the setting in acquisition_config turns on the fit (BUG-76)."""
-    with pytest.warns(FutureWarning, match="acquisition_config") as record:
-        config = PostSynapticConfig(curve_fit_decay=1)
-    assert record[0].filename.endswith("postsynaptic_test.py")
-    assert config == PostSynapticConfig()
-
-
 def run_epoch(arrays: dict[int, np.ndarray], **config) -> PostSynapticEpoch:
     epoch = PostSynapticEpoch(
         config=PostSynapticConfig(
