@@ -12,7 +12,11 @@ from clampsuite.analysis.evoked.acq import (
     EvokedPSCAcquisitionConfig,
 )
 from clampsuite.analysis.evoked.epoch import EvokedPSCConfig, EvokedPSCEpoch
-from clampsuite.loader.acquisition_data import AcquisitionData, build_pulse_segments
+from clampsuite.loader.acquisition_data import (
+    AcquisitionData,
+    DigitalPulse,
+    build_pulse_segments,
+)
 from clampsuite.manager import ExpManager
 from clampsuite.preprocess.resample import Decimate
 
@@ -82,6 +86,24 @@ def test_given_pulse_starts_replace_those_of_the_acquisition():
         analyzed(acq)
     _, pulse_data = analyzed(acq, pulse_starts=(200, 250)).data()
     assert pulse_data["amplitude_pa"] == pytest.approx([200, 100], abs=5)
+
+
+def test_digital_pulses_are_used_before_the_command():
+    acq = make_acq([200, 100], pulse_amp=0)
+    acq.digital_pulses = [DigitalPulse(200, 1, 0), DigitalPulse(250, 1, 0)]
+    # A command step, e.g. an access resistance check, is not a stimulus.
+    acq.pulse_segments = build_pulse_segments(-5, 700, 50, 1, 0, 1000, False)
+    _, pulse_data = analyzed(acq).data()
+    assert pulse_data["pulse_start_ms"] == pytest.approx([200, 250])
+    assert pulse_data["amplitude_pa"] == pytest.approx([200, 100], abs=5)
+
+    acq.digital_pulses.append(DigitalPulse(10, 1, 3))
+    with pytest.raises(ValueError, match=r"digital outputs \[0, 3\] all have pulses"):
+        analyzed(acq)
+    _, pulse_data = analyzed(acq, digital_channel=0).data()
+    assert pulse_data["pulse_start_ms"] == pytest.approx([200, 250])
+    with pytest.raises(ValueError, match="digital output 2 has no pulses"):
+        analyzed(acq, digital_channel=2)
 
 
 def test_errors_name_the_acquisition_and_keep_the_last_results():

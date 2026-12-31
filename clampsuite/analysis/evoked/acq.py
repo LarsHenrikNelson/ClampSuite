@@ -25,9 +25,12 @@ class EvokedPSCAcquisitionConfig(BaseAcquisitionConfig):
     artifact in time, so filtered traces need a longer window.
 
     Attributes:
-        pulse_starts: Start of every pulse in ms. ``None`` uses the pulses of the
-            acquisition. ABF files only store the command of the amplifier, not the
-            stimulator, so they need this setting.
+        pulse_starts: Start of every pulse in ms. ``None`` uses the digital output
+            pulses of the acquisition (ABF files), or else its command pulses. Set
+            it for ABF files whose stimulator was triggered in another way: their
+            command is that of the amplifier.
+        digital_channel: Digital output that triggers the stimulus. Only needed when
+            more than one has pulses, e.g. a camera and a light.
         direction: ``"negative"`` for inward and ``"positive"`` for outward
             currents. ``"auto"`` uses the largest deflection of each acquisition;
             set the direction when acquisitions can have no response at all.
@@ -49,6 +52,7 @@ class EvokedPSCAcquisitionConfig(BaseAcquisitionConfig):
     """
 
     pulse_starts: tuple[float, ...] | None = None
+    digital_channel: int | None = None
     direction: Literal["auto", "negative", "positive"] = "auto"
     baseline_window: int | float = 50
     artifact_window: int | float = 1
@@ -133,6 +137,17 @@ class EvokedPSCAcquisition(BaseAcquisitionAnalysis):
     def _pulse_starts(self, config: EvokedPSCAcquisitionConfig) -> list[float]:
         if config.pulse_starts is not None:
             return list(config.pulse_starts)
+        pulses = self.acq_data.digital_pulses
+        channels = sorted({pulse.channel for pulse in pulses})
+        channel = config.digital_channel
+        if channel is None and len(channels) > 1:
+            raise ValueError(
+                f"digital outputs {channels} all have pulses, set digital_channel"
+            )
+        if channel is not None and channel not in channels:
+            raise ValueError(f"digital output {channel} has no pulses, only {channels}")
+        if channels:
+            return [p.start for p in pulses if channel is None or p.channel == channel]
         # Odd segments are the pulses, see ``PulseSegment``.
         starts = [s.start for s in self.acq_data.pulse_segments[1::2] if s.amp != 0]
         if not starts:
