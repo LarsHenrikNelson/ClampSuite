@@ -87,7 +87,9 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-30 | Ramps get their own analysis class (chunk **C9b**, before the v0.1.0 tag) instead of being handled inside current clamp | Owner. Current clamp assumes one steady current per sweep; that assumption caused BUG-59. Doing it before the tag avoids releasing ramp results in `current_clamp` and then removing them. Delta V on *spiking* steps stays (threshold minus baseline), but the owner considers it mostly pointless |
 | 2026-12-30 | Step I-V fit: the default range is 0 pA and below (`iv_end=0.0`), and `rectify` is removed (both in C9b) | Owner approved. The current default uses every sweep without spikes, so it mixes input resistance with rectification and depends on where the cell starts to spike. On the 52 GIN steps: 135 MΩ by default, 112 at −100 to +50 pA (old analysis, same range: 110), 96 at 0 pA and below. `rectify` is documented as piecewise but fits one line to absolute values |
 | 2026-12-31 | Evoked PSCs that start on the decay of earlier ones are measured above the **extrapolated decay** (C13). The decay is fitted from the last peak to the next pulse, on the sum of all earlier responses. Two exponentials, or one when less than 2 tau are visible; the last level is held when the response has not dropped to 80 % of its peak. The epoch ratio is the ratio of mean amplitudes | Measured on `msn_oepsc` with a pulse that never happened (error over the next 30 ms, extrapolation vs level before the pulse): inward 46 vs 242 pA at 20 ms, 29 vs 65 at 33 ms, 12 vs 17 at 50 ms, equal from 100 ms. Anchoring the extrapolation to the last level did not help and lets a spontaneous event before the pulse shift the result. A pulse before the previous *peak* cannot be separated by either method. Chosen by Claude, not yet reviewed by the owner |
-| 2026-12-31 | Unused code removed after C13 (owner request): `iterative_peak_window`, `iterative_peak_prominence`, `iterative_full_fit` and their types, `curve_fit/psc_fit.py`, `curve_fit/utilities.py`, `types.py` | `EvokedPSC` replaces them; only their own tests called them. Supersedes the parts of the 2026-12-02 and 2026-12-03 rows that kept `psc_fit` and the stub. Full-waveform (rise and decay) fits go with it; the last version, with BUG-57 fixed, is in commit 5d9d5b0. Kept although nothing in core imports them: `kde.py` (GUI), `lfp/evoked.py` (future LFP class), `rc_check.py` (only series-resistance calculation) |
+| 2026-12-31 | Unused code removed after C13 (owner request): `iterative_peak_window`, `iterative_peak_prominence`, `iterative_full_fit` and their types, `curve_fit/psc_fit.py`, `curve_fit/utilities.py`, `types.py` | `EvokedPSC` replaces them; only their own tests called them. Supersedes the parts of the 2026-12-02 and 2026-12-03 rows that kept `psc_fit` and the stub. Full-waveform (rise and decay) fits go with it; the last version, with BUG-57 fixed, is in commit 5d9d5b0. Kept although nothing in core imports them: `lfp/evoked.py` (C14), `rc_check.py` (only series-resistance calculation) |
+| 2026-12-31 | `functions/kde.py` and the `KDEpy` dependency are removed. The old GUI is not a reason to keep code in core | Owner: the old GUI is mostly non-functional and core is finished first. `kde.py` only served its mini analysis plots |
+| 2026-12-31 | LFP analysis is chunk **C14**, before the v0.1.0 tag | Owner asked to plan it. Until then `lfp` is registered but cannot run, and a release should not contain an empty analysis |
 
 ## 4. Command reference
 
@@ -130,13 +132,14 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8l | Curation API in core: edit PSC events, add/remove spontaneous spikes, reject acquisitions, progress/cancel | C8k | ✅ 2026-12-29 |
 | C9 | Port GIN network tests to new classes | C8e–h | ✅ 2026-12-30 |
 | C9b | Ramp analysis class; step I-V range | C9 | ☐ |
-| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b | ☐ |
+| C13 | Evoked PSC analysis class (owner request) | C8d | ✅ 2026-12-31 |
+| C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ☐ |
+| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | ☐ |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
 | C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
 | C11c | PSC joint multi-event fit | C11b | ⏸ optional |
 | C12 | Native persistence format (design first; HDF5 candidate) | C8i | ⏸ design open |
-| C13 | Evoked PSC analysis class (owner request, not in the original plan) | C8d | ✅ 2026-12-31 |
 
 ## 6. Chunk specifications
 
@@ -322,9 +325,52 @@ Until resolved: `network` tests only run for sets already in `~/.clampsuite`; C9
 
 Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at C9a.
 
+### C13 — Evoked PSC analysis class ✅ (owner request 2026-12-31, done outside the original plan)
+
+**Goal:** measure the response to every stimulus of a voltage-clamp sweep: single pulses, paired pulses and trains, with optical or electrical stimulation. As built:
+
+- **Code:** `functions/evoked_psc.py::EvokedPSC` measures one trace; `analysis/evoked` (key `"evoked_psc"`) adds the config, the tables and `ExpManager` support.
+- **Stimulus times**, first match wins: `pulse_starts` in the config, the digital outputs of ABF files (`AcquisitionData.digital_pulses`, one output with `digital_channel`), the command pulses.
+- **Per pulse:** amplitude, latency, 20-80 % rise time and rate, charge, 1/e decay, decay fit (0, 1 or 2 exponentials) with R², failure, ratio to the first pulse. `peak_statistic="mean"` with a late `peak_window` measures NMDA currents after AMPA currents.
+- **Overlapping responses:** measured above the extrapolated decay of the earlier ones (decision log 2026-12-31).
+- **Artifacts:** `artifact_window` after each pulse is ignored. A rise it hides gives NaN for latency and rise.
+- **Tables:** `Pulse Parameters`, `Acq Parameters`, `Epoch Parameters` (one row per pulse; directions and pulse protocols apart; the ratio is that of the mean amplitudes).
+- **Known limits:** a pulse before the previous peak cannot be separated; a slow tau cannot be longer than the fit window; filters spread artifacts beyond the window.
+- **Possible follow-ups (not planned):** hand editing, a fit of the average trace, whole-waveform fits.
+
+### C14 — LFP analysis class (owner request 2026-12-31)
+
+**Goal:** implement the empty `analysis/lfp` (key `"lfp"`) for evoked field recordings in slices. Follow C13 for structure: a functions-tier class for one trace, a config, an acquisition and an epoch class.
+
+**What exists:** `functions/lfp/evoked.py`, functions taken out of the old class that still take `self`. They find the field potential (minimum 4.4-20 ms after the pulse), the fiber volley (first negative peak before it, or a windowed minimum) and the samples of the slope between them, but never compute the slope. Owner ground truth: a small fiber volley first, then a much larger field response, both negative.
+
+**Measurements**
+- Per pulse: fiber volley amplitude and time, field potential amplitude and time, slope of the field potential (mV/ms, regression over the middle 10-90 % as now), ratio of slope to fiber volley.
+- Amplitudes are measured from a baseline before the first pulse. The current functions return raw values, so they are only right on a detrended trace.
+- Every pulse of a sweep, with the ratio to the first pulse, as in C13.
+- A response that is not found gives NaN, never an exception.
+
+**Structure**
+- Turn the `self` functions into a class like `EvokedPSC`; keep the detection rules, and pin them on `msn_olfp` before changing any code. The fixed times (4.4, 20, 0.9, 7.4 ms, ...) become config fields with the current values as defaults. Remove what is not used then (`find_slope_array_sec` has a second slope rule that the real-data test does not use).
+- Stimulus times come from the same rule as C13. Move `EvokedPSCAcquisition._pulse_starts` to a shared place instead of copying it.
+- `artifact_window` as in C13. The fiber volley can start less than 1 ms after an electrical stimulus, so the window must not hide it.
+- Tables as in C13: per pulse, per acquisition, per epoch.
+
+**Ask the owner before starting**
+1. Slope rule: middle 10-90 % of the samples between slope start and peak (now), or 10-90 % / 20-80 % of the *amplitude*? The first depends on the shape near the peak.
+2. Are positive-going responses needed? They give NaN now.
+3. Are hand-set fiber volley, field potential and slope start needed? The old GUI had them. If so, follow the C8l edit rules.
+4. Is a time course over sweeps (normalized slope, e.g. for LTP) needed now or later?
+5. Is there an electrical LFP recording to test on? `msn_olfp` is optical.
+
+**Tests:** synthetic volley and field response with known times, amplitudes and slope, at 10 and 20 kHz, with artifacts, with a missing volley, without a response, and with several pulses; the class on `msn_olfp` (network), replacing the function-level `test_olfp_field_potential` with at least the same checks.
+**Done when:** offline and network suites green, coverage floor held or raised; `ruff check`, `ruff format --check`, `ty check` exit 0; no function in `functions/lfp` still takes a host `self`.
+
 ### C10 — Release hygiene
 - Author `CHANGELOG.md` 0.1.0 incl. **Breaking changes** (ExpManager API, filters→Preprocessors, acq classes→analysis classes, GUI → separate `clampsuitegui` package; `python -m clampsuite` gone; `openpyxl`/`xlsxwriter` no longer installed with core, so `DataFrame.to_excel` needs one of them installed separately); fold the never-released 0.0.5 section into 0.1.0. Sync version strings to `0.1.0` everywhere (BUG-10 resolution) — this is the first release after published 0.0.4 (2024-03).
-  - Also list the behavior changes collected from the session log. **Defaults:** spike `threshold_method` `"piecewise"`; PSC `baseline_method` `"climb"` (shorter rise times), `min_rise_time` 0.3 ms, `decay_rise` off. **C8l:** `AcquisitionData.acquisition` is read-only and cached (`clear_cache()` after changing `array` in place); `ExpManager.analyze()` returns `False` when cancelled, calls the callback after every acquisition and stores results only when it finishes; epoch classes implement `_build_tables()` instead of `features()`. **New in C8l:** hand editing of PSC events and spontaneous spikes, reject/restore, re-analysis of one epoch or acquisition.
+  - Also list the behavior changes collected from the session log. **Defaults:** spike `threshold_method` `"piecewise"`; PSC `baseline_method` `"climb"` (shorter rise times), `min_rise_time` 0.3 ms, `decay_rise` off. **C8l:** `AcquisitionData.acquisition` is read-only and cached (`clear_cache()` after changing `array` in place); `ExpManager.analyze()` returns `False` when cancelled, calls the callback after every acquisition and stores results only when it finishes; epoch classes implement `_build_tables()` instead of `features()`. **New in C8l:** hand editing of PSC events and spontaneous spikes, reject/restore, re-analysis of one epoch or acquisition. **New in C13:** the evoked PSC analysis (replaces the oEPSC module; now with several pulses, overlapping responses and failures) and `digital_pulses` from ABF files. **New in C14:** the LFP analysis. **Removed:** `functions/kde.py`, the `KDEpy` dependency, `clampsuite.types`, `curve_fit.psc_fit`.
+  - Document the evoked PSC and LFP analyses for users: settings, columns of the tables, how overlapping responses are separated, and the known limits. `docs/source/modules/oepsc_analysis.rst` still describes the old GUI and says that several peaks are not supported.
+  - Python 3.15: `KDEpy` no longer blocks it. Decide whether to lift `numpy<2.4` and add a CI leg.
 - Sync version strings: fix `docs/source/conf.py` double `release` assignment; minimal README refresh (version, uv quickstart, branch; remove the `python -m clampsuite` install/run line — the GUI lives in `clampsuitegui` after C9a); rewrite `script_example.py` to the Registry API.
 - Branches: retire `develop` + `dev_alt`; merge `dev_ref`→`main`; tag `v0.1.0`.
 - Packaging sanity: `uv build`; install the wheel in a fresh venv; run the offline suite against it.
@@ -457,6 +503,12 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — PLAN amendment: C13 documented, C14 (LFP) planned; `KDEpy` removed
+
+- Owner request. C13 now has a specification that describes what was built. C14 plans the LFP class and comes before C10; its open questions are listed in the spec.
+- `functions/kde.py`, its 6 tests and the `KDEpy` dependency are removed (decision log). Offline **704 passed**, network **35 passed**, coverage 95.22 %; all other gates ✅.
+- C9b is still the next chunk.
 
 ### 2026-12-31 — C13 follow-up: digital pulses of ABF files ✅
 
