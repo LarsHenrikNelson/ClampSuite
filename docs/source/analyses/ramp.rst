@@ -1,7 +1,5 @@
-.. _ramp_methods:
-
-Current ramp methods
-======================
+Current ramps
+=============
 Current ramps are analyzed separately from current steps, because a ramp has no single
 current. ``ExpManager`` sends every acquisition whose first pulse is a ramp to the ``ramp``
 analysis and all others to the ``current_clamp`` analysis, so both can be used on the same

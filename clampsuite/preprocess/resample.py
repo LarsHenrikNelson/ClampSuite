@@ -9,6 +9,8 @@ from .base import Preprocessor, register_preprocessor
 
 @dataclass
 class Resample(Preprocessor):
+    """Base class of the resampling steps. Later steps use the new sampling rate."""
+
     module: ClassVar[str] = "resample"
 
     @property
@@ -19,6 +21,13 @@ class Resample(Preprocessor):
 @register_preprocessor
 @dataclass
 class BSpline(Resample):
+    """Increase the sampling rate with an interpolating spline.
+
+    Attributes:
+        k: Degree of the spline.
+        order: Factor of the sampling rate.
+    """
+
     k: int = 3
     order: int = 4
 
@@ -38,6 +47,13 @@ class BSpline(Resample):
 @register_preprocessor
 @dataclass
 class Pchip(Resample):
+    """Increase the sampling rate. At the moment the same as :class:`BSpline`.
+
+    Attributes:
+        k: Degree of the spline.
+        order: Factor of the sampling rate.
+    """
+
     k: int = 3
     order: int = 4
 
@@ -57,6 +73,13 @@ class Pchip(Resample):
 @register_preprocessor
 @dataclass
 class Polyphase(Resample):
+    """Change the sampling rate by ``up / down``, with a filter against aliasing.
+
+    Attributes:
+        up: Factor the sampling rate is multiplied by.
+        down: Factor the sampling rate is divided by.
+    """
+
     up: int = 8
     down: int = 2
 
@@ -74,6 +97,12 @@ class Polyphase(Resample):
 @register_preprocessor
 @dataclass
 class Decimate(Resample):
+    """Decrease the sampling rate, with a filter against aliasing.
+
+    Attributes:
+        q: Factor the sampling rate is divided by.
+    """
+
     q: int = 4
 
     name: ClassVar[str] = "decimate"

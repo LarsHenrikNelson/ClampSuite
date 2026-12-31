@@ -1,0 +1,6 @@
+figure.figsize: 8, 3.2
+figure.dpi: 150
+figure.constrained_layout.use: True
+axes.spines.top: False
+axes.spines.right: False
+legend.frameon: False

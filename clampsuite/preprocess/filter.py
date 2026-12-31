@@ -90,12 +90,21 @@ def zero_phase_convolve(b: np.ndarray, a: float | None, array: np.ndarray):
 
 @dataclass
 class Filter(Preprocessor):
+    """Base class of the filters."""
+
     module: ClassVar[str] = "filter"
 
 
 @register_preprocessor
 @dataclass
 class MedianFilter(Filter):
+    """Median of a moving window.
+
+    Attributes:
+        filter_type: Not used.
+        order: Length of the window in samples. Must be odd.
+    """
+
     filter_type: str = "median"
     order: int = 4
 
@@ -110,6 +119,8 @@ class MedianFilter(Filter):
 @register_preprocessor
 @dataclass
 class NoFilter(Filter):
+    """Return the trace unchanged."""
+
     name: ClassVar[str] = "None"
 
     def __call__(self, array: np.ndarray, fs: float) -> np.ndarray:
@@ -119,6 +130,15 @@ class NoFilter(Filter):
 @register_preprocessor
 @dataclass
 class EWMAFilter(Filter):
+    """Exponentially weighted moving average, forward and backward (no delay).
+
+    Attributes:
+        filter_type: ``"ewma"`` is recursive. ``"ewma_a"`` uses a window of
+            ``window + 1`` samples.
+        window: Number of samples that have ``sum_proportion`` of the weight.
+        sum_proportion: Fraction of the weight in ``window``, between 0 and 1.
+    """
+
     filter_type: Literal["ewma", "ewma_a"] = "ewma"
     window: int = 30
     sum_proportion: float = 0.5
@@ -146,6 +166,16 @@ class EWMAFilter(Filter):
 @register_preprocessor
 @dataclass
 class SavgolFilter(Filter):
+    """Savitzky-Golay filter: a polynomial fitted to a moving window.
+
+    Attributes:
+        window_length: Length of the window in samples.
+        polyorder: Degree of the polynomial. Must be less than ``window_length``.
+        mode: How the ends are extended, see :func:`scipy.signal.savgol_filter`.
+        deriv: Order of the derivative. 0 only smooths.
+        delta: Time between two samples. Only used for derivatives.
+    """
+
     filter_type = "savgol"
     window_length: int = 11
     polyorder: int = 3
@@ -170,6 +200,13 @@ class SavgolFilter(Filter):
 @register_preprocessor
 @dataclass
 class WienerFilter(Filter):
+    """Wiener filter, see :func:`scipy.signal.wiener`.
+
+    Attributes:
+        mysize: Length of the window in samples.
+        noise: Power of the noise. ``None`` estimates it from the trace.
+    """
+
     filter_type = "wiener"
     mysize: int = 3
     noise: float | None = None
@@ -184,6 +221,24 @@ class WienerFilter(Filter):
 @register_preprocessor
 @dataclass
 class FIRFilter(Filter):
+    """FIR filter designed with a window. It does not delay the signal.
+
+    At least one of ``high_pass`` and ``low_pass`` is needed. ``None`` turns one off.
+    Frequencies are in Hz.
+
+    Attributes:
+        filter_type: ``"fir_zero"`` filters forward and backward, so the attenuation
+            is applied twice. ``"fir"`` filters once.
+        order: Number of coefficients. Use an odd number.
+        high_pass: Frequencies above it are kept.
+        high_width: Width of the transition below ``high_pass``.
+        low_pass: Frequencies below it are kept.
+        low_width: Width of the transition above ``low_pass``.
+        window: Window of the design. ``"kaiser"`` and ``"gaussian"`` need a parameter
+            and do not work yet.
+        beta_sigma: Not used with these types.
+    """
+
     filter_type: Literal["fir", "fir_zero"] = "fir_zero"
     order: int = 301
     high_pass: float | None = None
@@ -262,6 +317,20 @@ class FIRFilter(Filter):
 @register_preprocessor
 @dataclass
 class RemezFilter(Filter):
+    """FIR filter designed with the Remez algorithm, forward and backward (no delay).
+
+    At least one of ``high_pass`` and ``low_pass`` is needed. ``None`` turns one off.
+    Frequencies are in Hz.
+
+    Attributes:
+        filter_type: Not used. The filter always runs forward and backward.
+        order: Number of coefficients. Use an odd number.
+        high_pass: Frequencies above it are kept.
+        high_width: Width of the transition below ``high_pass``.
+        low_pass: Frequencies below it are kept.
+        low_width: Width of the transition above ``low_pass``.
+    """
+
     filter_type: Literal["remez", "remez_zero"] = "remez_zero"
     order: int = 301
     high_pass: float | None = None
@@ -321,6 +390,19 @@ class RemezFilter(Filter):
 @register_preprocessor
 @dataclass
 class IIRFilter(Filter):
+    """Butterworth or Bessel filter.
+
+    At least one of ``high_pass`` and ``low_pass`` is needed. ``None`` turns one off.
+
+    Attributes:
+        filter_type: Kind of filter. The ``_zero`` types filter forward and backward:
+            no delay, and the attenuation is applied twice. The others delay the
+            signal.
+        order: Order of the filter.
+        high_pass: Cutoff of the high-pass filter in Hz.
+        low_pass: Cutoff of the low-pass filter in Hz.
+    """
+
     filter_type: Literal["bessel", "butterworth", "bessel_zero", "butterworth_zero"] = (
         "butterworth_zero"
     )

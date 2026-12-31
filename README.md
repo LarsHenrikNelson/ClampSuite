@@ -62,7 +62,8 @@ You can download [test files](https://gin.g-node.org/LarsHenrikNelson/ClampSuite
 1. Install uv and clone this repository. The active branch is `dev_ref`.
 2. Create the environment with `uv sync`.
 3. Run the tests with `uv run pytest -m "not network"`. `uv run pytest -m network` downloads recordings and tests the analyses on them.
-4. Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with `uv run ty check`.
+4. Build the docs with `uv run --group docs sphinx-build -W --keep-going docs/source docs/build/html` and open `docs/build/html/index.html`. The pages run their code, which downloads the example recordings once.
+5. Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with `uv run ty check`.
 
 ## License
 

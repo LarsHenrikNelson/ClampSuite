@@ -1,5 +1,3 @@
-.. _lfp:
-
 Evoked LFPs
 ============
 The ``lfp`` analysis measures evoked field potentials in slices. The response to each stimulus is a
@@ -39,7 +37,7 @@ All levels are relative to the mean of the baseline before the first pulse.
 A field potential or fiber volley that is not above the noise is "not found" and its values are NaN.
 Fiber volleys and slopes are only measured when there is a field potential.
 
-The stimulus times are found in the same way as for :doc:`evoked PSCs </modules/evoked_psc>`.
+The stimulus times are found in the same way as for :doc:`evoked PSCs <evoked_psc>`.
 
 Settings
 ~~~~~~~~~
@@ -55,7 +53,7 @@ own recordings, above all with electrical stimulation.
      - Meaning
    * - ``pulse_starts``, ``digital_channel``
      - ``None``
-     - Stimulus times, see :doc:`evoked PSCs </modules/evoked_psc>`.
+     - Stimulus times, see :doc:`evoked PSCs <evoked_psc>`.
    * - ``baseline_window``
      - 50
      - Length of the baseline before the first pulse.

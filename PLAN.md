@@ -148,7 +148,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | ✅ 2026-12-31, tag `v0.1.0` |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C17 | Chirp and ATF writer fixes (BUG-64 to BUG-69) | C8f | ✅ 2026-12-31 |
-| C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | ☐ |
+| C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | 🔄 2026-12-31, waits for CI and the owner's approval of the look |
 | C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a | ☐ |
 | C15c | Docs: LFP, loose patch and chirp examples and methods | C15a, C17 | ☐ |
 | C15d | Docs: filtering, how-to pages, missing docstrings | C15a | ☐ |
@@ -659,10 +659,26 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-67 | `loader/neo_loader.py::pulse_from_epoch` | **Fixed 2026-12-31 (C17).** Pulses are read from the epoch table even when the waveform came from a stimulus file (`nWaveformSource == 2`). The GIN chirp files get a −150 pA step from 300 to 1000 ms, but the voltage does not change there (about 18 mV expected) | C17 |
 | BUG-68 | `output/write_to_atf.py::write_atf` | **Fixed 2026-12-31 (C17).** Only the end is padded (to a multiple of 64 samples). The original writer (`046bb44`) added 1/64 of the data length at both ends; `6caa4f6` (2026-11-04) removed it as arbitrary. Clampex holds the first and last 1/64 of the sweep, so a stimulus without padding loses its start: 125 ms of an 8 s sweep. Its last value also stays on after the end of the file (measured, see C17) | C17 |
 | BUG-69 | `analysis/chirp/acq.py::z_complex` | **Fixed 2026-12-31 (C17).** With a `Resample` preprocessor the recording was resampled but the chirp was not, so sample numbers no longer matched and the impedance was wrong without a message. The chirp is now interpolated to the new rate | C17 |
+| BUG-70 | `preprocess/filter.py::MedianFilter` | **Open.** The default `order=4` always raises a `ValueError`: SciPy needs an odd window. Found while writing the API docs, which say that it must be odd | C15d |
+| BUG-71 | `preprocess/filter.py::FIRFilter` | **Open.** `window="kaiser"` and `"gaussian"` raise a `ValueError`: the window parameter `beta_sigma` is only used when `filter_type` (not `window`) is `"kaiser"`. The API docs say that both do not work yet | C15d |
+| BUG-72 | `preprocess/resample.py::Pchip` | **Open.** Makes the same spline as `BSpline`, not a PCHIP interpolation (identical output). The API docs say so | C15d |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C15a 🔄 (committed on `dev_ref`; push and approval left to the owner)
+
+- **Site** in `docs/source`: home, `get_started.md` (mEPSCs), `analyses/evoked_psc.md` (`paired_pulse`, and `msn_oepsc` for NMDA currents) and `api/`. Build: `uv run --group docs sphinx-build -W --keep-going docs/source docs/build/html` (about 20 s). Example and method are on one page per analysis, under `analyses/`.
+- **Old pages:** the GUI pages, the script page and `docs/requirements.txt` are deleted. `lfp.rst` and `ramp.rst` match the code and moved to `analyses/`, still without a running example. `analysis_methods/` (mini, current clamp, filtering) is **left out of the build** with `exclude_patterns` until C15b and C15d rewrite it; remove the exclusion then.
+- **`sample_data(name)`** in `clampsuite/datasets.py`, with 10 sets. `tests/data_downloads.py` is gone; the tests use `sample_data` and `download_files`. A connection that is closed too early is retried now (`IncompleteRead` is not an `OSError`).
+- **Docstrings:** the preprocessors had none and have one now, with their settings. Lists in the plot methods of `SpikeAcquisitionAnalysis` fixed; spike widths are in ms, not s.
+- **CI:** `.github/workflows/docs.yml` builds on every push and publishes from `main`. Not run yet.
+- For the next pages: tag cells that load or analyze with `remove-output` (hides the progress and the `True` of `analyze`); show tables with more than 20 columns with `.T`, because pandas hides columns; `docs/source/matplotlibrc` sets the size of the plots.
+- Found, not fixed: BUG-70 to BUG-72 (preprocessors).
+- Offline 785 → **792 passed**, network **44 passed**; `ruff check`, `ruff format --check`, `ty check` ✅; docs build with `-W` ✅.
+- **Left for the owner:** approve the look; push `dev_ref` and check the Docs workflow; before `main` is pushed, set Settings > Pages > Source to "GitHub Actions", otherwise the deploy job fails. Read the Docs cannot build the new site (no `requirements.txt`). Then set C15a to ✅.
+- Next chunk: **C15b**.
 
 ### 2026-12-31 — C10 ✅ v0.1.0 released
 

@@ -36,7 +36,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.clampsuite
-          key: clampsuite-test-data-${{ runner.os }}-${{ hashFiles('tests/data_downloads.py') }}
+          key: clampsuite-test-data-${{ runner.os }}-${{ hashFiles('clampsuite/datasets.py') }}
           restore-keys: |
             clampsuite-test-data-${{ runner.os }}-
       - name: Install uv

@@ -3,8 +3,8 @@
 Real `.abf` recordings used by `tests/loader/neo_loader_test.py` to exercise
 `ABFLoader`, including the pulse-segment API built from the Clampex epoch
 table. Committing them keeps those tests runnable offline, on any machine,
-and in CI. The GIN repository (`SCANIMAGE_DATA_URL` in
-`tests/data_downloads.py`) remains reserved for the much larger
+and in CI. The GIN repository (see
+`clampsuite/datasets.py`) remains reserved for the much larger
 one-file-per-acquisition ScanImage corpora.
 
 | File | Protocol | Contents |

@@ -180,11 +180,11 @@ class SpikeAcquisitionAnalysis(BaseAcquisitionAnalysis):
             tuple:
 
             - ``x``: Array of shape ``(2, n)`` giving the left and right
-            half-width times (s) for each of the ``n`` spikes, one
-            column per spike (row 0 = left edge, row 1 = right edge).
+              half-width times (ms) for each of the ``n`` spikes, one
+              column per spike (row 0 = left edge, row 1 = right edge).
             - ``y``: Array of shape ``(2, n)`` giving the voltage (mV) at
-            the half-width, duplicated across both rows so the pair can
-            be plotted as a horizontal line.
+              the half-width, duplicated across both rows so the pair can
+              be plotted as a horizontal line.
         """
         x = (
             np.array([[i["hw_left_index"], i["hw_right_index"]] for i in self._spikes])
@@ -200,11 +200,11 @@ class SpikeAcquisitionAnalysis(BaseAcquisitionAnalysis):
             tuple:
 
             - ``x``: Array of shape ``(2, n)`` giving the left and right
-            width times (s) for each of the ``n`` spikes, one
-            column per spike (row 0 = left edge, row 1 = right edge).
+              width times (ms) for each of the ``n`` spikes, one
+              column per spike (row 0 = left edge, row 1 = right edge).
             - ``y``: Array of shape ``(2, n)`` giving the voltage (mV) at
-            the width, duplicated across both rows so the pair can
-            be plotted as a horizontal line.
+              the width, duplicated across both rows so the pair can
+              be plotted as a horizontal line.
         """
         x = (
             np.array([[i["fw_left_index"], i["fw_right_index"]] for i in self._spikes])
@@ -232,7 +232,7 @@ class SpikeAcquisitionAnalysis(BaseAcquisitionAnalysis):
 
             - ``x``: Array of shape ``(1,n)`` giving the peak time in ms for each spike.
             - ``y``: Array of shape ``(1,n)`` giving the peak voltage in mV for each
-            spike.
+              spike.
         """
         return self._get_spike_data("peak_index")
 
@@ -241,9 +241,10 @@ class SpikeAcquisitionAnalysis(BaseAcquisitionAnalysis):
 
         Returns:
             A tuple ``(x, y)`` where:
+
             - ``x``: Array of shape ``(1,n)`` giving the AHP time in ms for each spike.
             - ``y``: Array of shape ``(1,n)`` giving the AHP voltage in mV for each
-            spike.
+              spike.
         """
         return self._get_spike_data("ahp_index")
 

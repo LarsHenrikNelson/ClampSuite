@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `sample_data` downloads example recordings, for example `sample_data("msn_mepsc")`.
+- New documentation with examples that run.
+
 ## 0.1.0
 
 First release since 0.0.4 (March 2024). ClampSuite is now a Python library: the analyses were

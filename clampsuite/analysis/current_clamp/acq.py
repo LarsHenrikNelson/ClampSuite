@@ -243,6 +243,7 @@ class CurrentClampAcquisition(SpikeAcquisitionAnalysis):
 
         Returns:
             A tuple ``(x, y)`` where:
+
             - ``x``: Array of shape ``(1,n)`` giving the voltage sag time in ms.
             - ``y``: Array of shape ``(1,n)`` giving the voltage sag in mV.
         """
@@ -258,6 +259,7 @@ class CurrentClampAcquisition(SpikeAcquisitionAnalysis):
 
         Returns:
             A tuple ``(x, y)`` where:
+
             - ``x``: Array of shape ``(1,n)`` giving the voltage sag time in ms.
             - ``y``: Array of shape ``(1,n)`` giving the voltage sag in mV.
         """
@@ -280,9 +282,9 @@ class CurrentClampAcquisition(SpikeAcquisitionAnalysis):
             A tuple ``(x, y)`` where:
 
             - ``x``: Array of shape ``(1,n)`` giving the fit times in ms
-            (absolute, from the acquisition start).
+              (absolute, from the acquisition start).
             - ``y``: Array of shape ``(1,n)`` giving the fitted voltage in
-            mV over the charging window.
+              mV over the charging window.
         """
         if self["mem_tau_fit"] is not None:
             start = self._pulse_start
@@ -302,6 +304,7 @@ class CurrentClampAcquisition(SpikeAcquisitionAnalysis):
 
         Returns:
             A tuple ``(x, y)`` where:
+
             - ``x``: Array of shape ``(1,n)`` giving the voltage sag time in ms.
             - ``y``: Array of shape ``(1,n)`` giving the voltage sag in mV.
         """

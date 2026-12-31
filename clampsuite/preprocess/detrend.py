@@ -11,6 +11,8 @@ from .base import Preprocessor, register_preprocessor
 
 @dataclass
 class Detrend(Preprocessor):
+    """Base class of the detrending steps. They subtract a baseline."""
+
     module: ClassVar[str] = "detrend"
     baseline_: np.ndarray | None = field(default=None, repr=False, init=False)
 
@@ -18,6 +20,13 @@ class Detrend(Preprocessor):
 @register_preprocessor
 @dataclass
 class Mean(Detrend):
+    """Subtract the mean of a part of the trace.
+
+    Attributes:
+        start: Start of the part in ms.
+        end: End of the part in ms. 0 is the end of the trace.
+    """
+
     start: float = 0
     end: float = 0
 
@@ -37,6 +46,13 @@ class Mean(Detrend):
 @register_preprocessor
 @dataclass
 class Median(Detrend):
+    """Subtract the median of a part of the trace.
+
+    Attributes:
+        start: Start of the part in ms.
+        end: End of the part in ms. 0 is the end of the trace.
+    """
+
     start: float = 0
     end: float = 0
 
@@ -56,6 +72,14 @@ class Median(Detrend):
 @register_preprocessor
 @dataclass
 class ExpDecay(Detrend):
+    """Subtract an exponential decay, fitted from the largest absolute value to the end.
+
+    Made for strontium EPSCs, but not tested on real recordings yet.
+
+    Attributes:
+        n_decays: Number of exponentials.
+    """
+
     n_decays: Literal[1, 2] = 1
 
     name: ClassVar[str] = "exp_decay"
@@ -84,6 +108,12 @@ class ExpDecay(Detrend):
 @register_preprocessor
 @dataclass
 class Polynomial(Detrend):
+    """Subtract a polynomial fitted to the whole trace.
+
+    Attributes:
+        degree: Degree of the polynomial.
+    """
+
     degree: int = 3
 
     name: ClassVar[str] = "polynomial"
@@ -98,6 +128,14 @@ class Polynomial(Detrend):
 @register_preprocessor
 @dataclass
 class LSQSpline(Detrend):
+    """Subtract a smooth spline fitted to the whole trace.
+
+    Attributes:
+        degree: Degree of the spline.
+        n_knots: Number of knots between the ends, evenly spaced. More knots follow
+            faster changes.
+    """
+
     degree: int = 3
     n_knots: int = 5
 

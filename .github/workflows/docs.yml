@@ -1,0 +1,68 @@
+# Builds the docs on every push and pull request, and publishes them from main.
+#
+# The pages run their code (MyST-NB), so a broken example fails the build. The example
+# recordings come from GIN and are cached.
+#
+# Publishing needs GitHub Pages: repository Settings > Pages > Source "GitHub Actions".
+# setup-uv is SHA-pinned, see ci.yml.
+
+name: Docs
+
+on:
+  push:
+    branches: [dev_ref, main]
+  pull_request:
+    branches: [dev_ref, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Do not stop a deployment halfway.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache example recordings
+        uses: actions/cache@v4
+        with:
+          path: ~/.clampsuite
+          key: clampsuite-docs-data-${{ hashFiles('clampsuite/datasets.py', 'docs/source/**/*.md') }}
+          restore-keys: |
+            clampsuite-docs-data-
+      - name: Install uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --no-default-groups --group docs
+      - name: Build
+        run: uv run --no-sync sphinx-build -W --keep-going docs/source docs/build/html
+      - name: Upload site
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/build/html
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

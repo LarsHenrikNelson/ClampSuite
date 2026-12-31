@@ -1,13 +1,6 @@
-from pathlib import Path
-
 import pytest
 
 from clampsuite.loader import ScanImageLoader
-from tests.data_downloads import (
-    SCANIMAGE_DATA_URL,
-    URLS,
-    download_test_acquisitions,
-)
 
 FIXTURES = [
     "current_clamp_data_scanimage",
@@ -135,22 +128,6 @@ def test_segments_are_contiguous(request, fixture):
             assert left.end == pytest.approx(right.start)
             assert left.duration >= 0
             assert right.duration >= 0
-
-
-@pytest.mark.network
-def test_download_caches_under_home():
-    acq_type = "msn_current_clamp"
-    prefix = URLS[acq_type][1]
-    first = URLS[acq_type][0][0]
-    files = download_test_acquisitions(
-        parent_url=SCANIMAGE_DATA_URL,
-        acq_type=acq_type,
-        acq_prefix=prefix,
-        acqs=[first, first],
-        filetype="mat",
-    )
-    expected = Path.home() / ".clampsuite" / acq_type / f"{prefix}{first}.mat"
-    assert files == [expected]
 
 
 def test_find_stim_channel(paired_pulse_data_scanimage):
