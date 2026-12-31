@@ -1,22 +1,72 @@
 # Changelog
 
-## 0.0.5
+## 0.1.0
 
-#### Added
+First release since 0.0.4 (March 2024). ClampSuite is now a Python library: the analyses were
+rewritten as classes that you use from scripts, and the GUI was removed. Scripts written for 0.0.4
+do not work with this version, and many results change. Do not mix results from both versions.
 
-- Added ability to change spike threshold on current clamp widget.
-- Added voltage sag measurement and resulting IV slope to current clamp analysis.
-- Added Rs calculation for RC check on the mini analysis.
-- Export documentation as PDF on Readthedocs.
-- Autoload most recently used preferences.
+`script_example.py` shows the new API.
 
-#### Changed
+### Breaking changes
 
-- Replaced qtdarkstyle with custom palette.
-- Save function now creates a directory to save the data in.
+- **The GUI is no longer included.** It is being rebuilt as a separate package, `clampsuitegui`. The
+  `clampsuite` command and `python -m clampsuite` are gone. The last version with a GUI is 0.0.4.
+- **`ExpManager` has a new API.** Load files with `load_acqs`, add filters with `add_preprocessor`
+  and analyses with `add_analyses`, then call `analyze` and `get_all_data`. This replaces
+  `create_exp`, `analyze_exp`, `run_final_analysis` and the `save_*` and `load_*` methods.
+- **Analysis classes replace the acquisition classes** in `clampsuite.acq`, and epoch classes replace
+  the final analyses. Each analysis has a config class with its settings. `AnalysisRegistry` lists
+  them: `current_clamp`, `ramp`, `chirp`, `psc`, `evoked_psc`, `spontaneous_spikes` and `lfp`.
+- **Preprocessors replace the filter arguments.** Filters, detrending and resampling are classes in
+  `clampsuite.preprocess` and can be combined.
+- **JSON files are read-only.** Files saved by the old GUI can still be opened, including rejected
+  acquisitions and hand-picked mini events (`ExpManager.apply_curation`). Events are measured again.
+  Results are pandas tables; ClampSuite no longer writes JSON, YAML or Excel files.
+- **Excel:** `openpyxl` and `xlsxwriter` are no longer installed. `DataFrame.to_excel` needs one of
+  them.
+- **Python 3.11 or newer** is required (was 3.9). Python 3.11 to 3.15 are tested.
+- Removed: `functions/kde.py` and the `KDEpy` dependency.
 
-### Fixed
+### Results that change
 
-- Fixed threading issue on oEPSC widget.
-- Cleaned up current clamp column names. No more underscores. 
+- **Spike threshold:** the default method is `"piecewise"`, the crossing of two lines fitted to the
+  start of the spike in dV/dt. Thresholds are usually more negative than with `"third_derivative"`.
+- **PSC baseline:** the default method is `"climb"`, which finds the onset of the event. Rise times
+  are shorter and rise rates higher. The result no longer depends on the holding current.
+  `baseline_method="slope_walk"` selects the original method.
+- **PSC screening:** `min_rise_time` is 0.3 ms (was 0.5 ms) and `decay_rise` is off (was on), so more
+  events are kept. Turn `decay_rise` on for cells with slow events and membrane noise.
+- **I-V curve of current steps:** the fit uses currents of 0 pA and below (`iv_end=0.0`). `iv_end=None`
+  uses all sweeps without spikes. `iv_start` and `iv_end` are now currents in pA, not positions.
+- **Current ramps** have their own analysis, `ramp`, and are no longer in the `current_clamp` results.
+  Their rheobase is the current at the threshold of the first spike.
 
+### Added
+
+- Axon files (`.abf`), including the pulses on the digital outputs.
+- `evoked_psc` analysis: single pulses, paired pulses and trains, overlapping responses, failures,
+  latency, charge and decay fits.
+- `lfp` analysis: fiber volley, field potential and slope for every pulse.
+- `ramp` analysis: rheobase, firing rate, I-V curve and resistance, and the effect of the ramp speed.
+- `chirp` analysis: impedance and resonance.
+- `spontaneous_spikes` analysis for loose-patch recordings.
+- Correct results by hand: add, remove and move PSC events (`add_event`, `remove_event`,
+  `update_event`), and add and remove spontaneous spikes (`add_spike`, `remove_spike`).
+- Leave out acquisitions and bring them back (`ExpManager.reject`, `restore`).
+- Analyze one epoch or acquisition again with other settings (`analyze_epoch`, `analyze_acquisition`).
+- Follow and stop a long analysis: the callback is called after every acquisition, and after `cancel`
+  the analysis stops, keeps the previous results and returns `False`.
+- Write stimulus files for Clampex with `clampsuite.output.write_atf`.
+- Voltage sag and I-V curve in the current clamp analysis.
+- Documentation of the evoked PSC, LFP and ramp analyses.
+
+### For developers
+
+- `AcquisitionData.acquisition` is calculated once and is read-only. Call `clear_cache()` after
+  changing `array` in place.
+- New epoch classes implement `_build_tables()`; `features()` calls it when something has changed.
+- The project uses uv, ruff and ty.
+- numpy 2.4 and newer are supported (`numpy<3`). `neo` must be 0.14.6 or newer.
+
+The unreleased version 0.0.5 is part of 0.1.0. Its changes to the GUI moved to `clampsuitegui`.
