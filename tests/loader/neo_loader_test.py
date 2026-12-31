@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from clampsuite.loader import ABFLoader
+from clampsuite.loader import ABFLoader, DigitalPulse
+from clampsuite.loader.neo_loader import read_digital_pulses
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "abf"
 
@@ -61,3 +62,77 @@ def test_abf_segments_contiguous():
             for left, right in zip(segments, segments[1:]):
                 assert left.end == pytest.approx(right.start)
                 assert left.duration >= 0
+
+
+# --- Digital outputs --------------------------------------------------------
+
+
+def header(epochs, dac=1, **protocol) -> dict:
+    """Header with one ``(samples, digital value, extra fields)`` per epoch."""
+    table, patterns = {}, []
+    for number, (samples, value, extra) in enumerate(epochs):
+        fields = {
+            "nEpochNum": number,
+            "lEpochInitDuration": samples,
+            "lEpochDurationInc": 0,
+            "lEpochPulsePeriod": 0,
+            "lEpochPulseWidth": 0,
+            "nDigitalValue": value,
+            "nDigitalTrainValue": 0,
+            "nAlternateDigitalValue": 0,
+            "nAlternateDigitalTrainValue": 0,
+            **extra,
+        }
+        table[number] = fields
+        patterns.append(fields)
+    return {
+        "protocol": {"nDigitalEnable": 1, "nActiveDACChannel": dac, **protocol},
+        "dictEpochInfoPerDAC": {dac: table},
+        "EpochInfo": patterns,
+    }
+
+
+# Two 1 ms pulses, 51 ms apart: the header of a real paired-pulse recording.
+PAIRED = [(50, 0, {}), (10, 1, {}), (500, 0, {}), (10, 1, {})]
+
+
+def test_digital_paired_pulse():
+    pulses = read_digital_pulses(header(PAIRED), 0, 10000.0)
+    assert pulses == [DigitalPulse(5.0, 1.0, 0), DigitalPulse(56.0, 1.0, 0)]
+    assert pulses[1].end == 57.0
+
+
+def test_disabled_digital_outputs_have_no_pulses():
+    assert read_digital_pulses(header(PAIRED, nDigitalEnable=0), 0, 10000.0) == []
+    # These files have a pattern (15) for the first epoch, but no digital output.
+    for path in ABF_FILES:
+        assert all(not acq.digital_pulses for acq in load_acqs(path).values())
+
+
+def test_digital_output_over_consecutive_epochs_is_one_pulse():
+    pulses = read_digital_pulses(
+        header([(50, 0, {}), (10, 1, {}), (20, 5, {})]), 0, 1e4
+    )
+    assert pulses == [DigitalPulse(5.0, 3.0, 0), DigitalPulse(6.0, 2.0, 2)]
+
+
+def test_digital_train():
+    train = {
+        "nDigitalTrainValue": 2,
+        "lEpochPulsePeriod": 200,
+        "lEpochPulseWidth": 10,
+    }
+    pulses = read_digital_pulses(header([(50, 0, {}), (600, 0, train)]), 0, 1e4)
+    assert [p.start for p in pulses] == [5.0, 25.0, 45.0]
+    assert {(p.duration, p.channel) for p in pulses} == {(1.0, 1)}
+
+
+def test_digital_pulses_follow_the_sweep():
+    longer = [(50, 0, {"lEpochDurationInc": 100}), (10, 1, {})]
+    pulses = read_digital_pulses(header(longer), 2, 1e4)
+    assert pulses == [DigitalPulse(25.0, 1.0, 0)]
+
+    alternate = [(50, 0, {"nAlternateDigitalValue": 1}), (10, 1, {})]
+    info = header(alternate, nAlternateDigitalOutputState=1)
+    assert read_digital_pulses(info, 0, 1e4) == [DigitalPulse(5.0, 1.0, 0)]
+    assert read_digital_pulses(info, 1, 1e4) == [DigitalPulse(0.0, 5.0, 0)]

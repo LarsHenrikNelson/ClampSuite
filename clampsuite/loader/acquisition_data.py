@@ -42,6 +42,26 @@ class PulseSegment:
         return self.start + self.duration
 
 
+@dataclass(frozen=True)
+class DigitalPulse:
+    """A pulse on a digital output, e.g. the trigger of a stimulator or a light.
+
+    Attributes:
+        start: Start of the pulse in ms relative to the acquisition start.
+        duration: Length of the pulse in ms.
+        channel: Number of the digital output.
+    """
+
+    start: float
+    duration: float
+    channel: int
+
+    @property
+    def end(self) -> float:
+        """End of the pulse in ms (``start + duration``)."""
+        return self.start + self.duration
+
+
 def build_pulse_segments(
     amp: float,
     delay: float,
@@ -103,6 +123,8 @@ class AcquisitionData:
         gain: Gain applied to the raw acquisition data.
         offset: Offset applied to the raw acquisition data.
         units: Units of the acquisition data.
+        digital_pulses: Pulses on the digital outputs, ordered by start. Only
+            ABF files have them.
     """
 
     acq_number: int
@@ -121,6 +143,7 @@ class AcquisitionData:
     gain: float = 1.0
     offset: float = 0.0
     units: str = "mV"
+    digital_pulses: list[DigitalPulse] = field(default_factory=list)
 
     _fs_multiplier: float = field(default=1.0, repr=False)
 

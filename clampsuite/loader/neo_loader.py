@@ -7,8 +7,71 @@ import numpy as np
 from neo.rawio import AxonRawIO
 from scipy import signal
 
-from .acquisition_data import AcquisitionData, PulseSegment
+from .acquisition_data import AcquisitionData, DigitalPulse, PulseSegment
 from .base_loader import BaseLoader
+
+
+def read_digital_pulses(info: dict, sweep: int, fs: float) -> list[DigitalPulse]:
+    """Pulses on the digital outputs of one sweep, from the Clampex epoch table.
+
+    An epoch sets every digital output high, low or to a train. An output that
+    stays high over consecutive epochs gives one pulse.
+
+    Args:
+        info: Header of the file (``AxonRawIO._axon_info``).
+        sweep: Index of the sweep, starting at 0.
+        fs: Sampling rate in Hz.
+    """
+    protocol = info["protocol"]
+    tables = info["dictEpochInfoPerDAC"]
+    # A disabled output keeps its old pattern in the file.
+    if not protocol.get("nDigitalEnable", 0) or not tables:
+        return []
+    # The digital pattern has no durations; they are those of the active DAC.
+    dac = protocol.get("nActiveDACChannel", 0)
+    epochs = tables[dac] if dac in tables else next(iter(tables.values()))
+    patterns = {i["nEpochNum"]: i for i in info["EpochInfo"]}
+    # With alternating outputs every second sweep has its own pattern.
+    alternate = protocol.get("nAlternateDigitalOutputState", 0) and sweep % 2 == 1
+    prefix = "nAlternateDigital" if alternate else "nDigital"
+
+    high: defaultdict[int, list[list[int]]] = defaultdict(list)
+    cursor = 0
+    for number in sorted(epochs):
+        epoch = epochs[number]
+        pattern = patterns.get(number, {})
+        length = epoch["lEpochInitDuration"] + epoch["lEpochDurationInc"] * sweep
+        end = cursor + length
+        for channel in range(16):
+            bit = 1 << channel
+            if pattern.get(f"{prefix}TrainValue", 0) & bit:
+                period, width = epoch["lEpochPulsePeriod"], epoch["lEpochPulseWidth"]
+                if period <= 0 or width <= 0:
+                    continue
+                pulses = [
+                    [start, min(start + width, end)]
+                    for start in range(cursor, end, period)
+                ]
+            elif pattern.get(f"{prefix}Value", 0) & bit and length > 0:
+                pulses = [[cursor, end]]
+            else:
+                continue
+            for pulse in pulses:
+                if high[channel] and high[channel][-1][1] >= pulse[0]:
+                    high[channel][-1][1] = pulse[1]
+                else:
+                    high[channel].append(pulse)
+        cursor = end
+    output = [
+        DigitalPulse(
+            start=float(start / fs * 1000),
+            duration=float((end - start) / fs * 1000),
+            channel=channel,
+        )
+        for channel, pulses in high.items()
+        for start, end in pulses
+    ]
+    return sorted(output, key=lambda pulse: (pulse.start, pulse.channel))
 
 
 class ABFLoader(BaseLoader):
@@ -183,6 +246,9 @@ class ABFLoader(BaseLoader):
                 )
             ]
             acq_dict["units"] = self.get_units(file, channel=0)
+            acq_dict["digital_pulses"] = read_digital_pulses(
+                file._axon_info, i, acq_dict["_fs"]
+            )
             temp_dict[self.acq_count] = acq_dict
             self.callback_func(f"Acquisition {i + 1} of {nacqs} from {filename}")
         epoch_info = file._axon_info["dictEpochInfoPerDAC"]
