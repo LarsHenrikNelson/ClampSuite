@@ -89,6 +89,7 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | Evoked PSCs that start on the decay of earlier ones are measured above the **extrapolated decay** (C13). The decay is fitted from the last peak to the next pulse, on the sum of all earlier responses. Two exponentials, or one when less than 2 tau are visible; the last level is held when the response has not dropped to 80 % of its peak. The epoch ratio is the ratio of mean amplitudes | Measured on `msn_oepsc` with a pulse that never happened (error over the next 30 ms, extrapolation vs level before the pulse): inward 46 vs 242 pA at 20 ms, 29 vs 65 at 33 ms, 12 vs 17 at 50 ms, equal from 100 ms. Anchoring the extrapolation to the last level did not help and lets a spontaneous event before the pulse shift the result. A pulse before the previous *peak* cannot be separated by either method. Chosen by Claude, not yet reviewed by the owner |
 | 2026-12-31 | Unused code removed after C13 (owner request): `iterative_peak_window`, `iterative_peak_prominence`, `iterative_full_fit` and their types, `curve_fit/psc_fit.py`, `curve_fit/utilities.py`, `types.py` | `EvokedPSC` replaces them; only their own tests called them. Supersedes the parts of the 2026-12-02 and 2026-12-03 rows that kept `psc_fit` and the stub. Full-waveform (rise and decay) fits go with it; the last version, with BUG-57 fixed, is in commit 5d9d5b0. Kept although nothing in core imports them: `lfp/evoked.py` (C14), `rc_check.py` (only series-resistance calculation) |
 | 2026-12-31 | `functions/kde.py` and the `KDEpy` dependency are removed. The old GUI is not a reason to keep code in core | Owner: the old GUI is mostly non-functional and core is finished first. `kde.py` only served its mini analysis plots |
+| 2026-12-31 | C9b details: (a) every value in the ramp epoch table comes from the first spiking ramp of each cycle, or from all ramps when none spikes; (b) with only one of `iv_start`/`iv_end` set, the other side is open; (c) a tau at the limit of the fit window is NaN; (d) epoch classes skip acquisitions they do not accept, also when used without `ExpManager` | Chosen by Claude, not yet reviewed by the owner. (a) keeps speed, tau and lag next to the rheobase they belong to; on the ABF ramp fixture this makes the epoch tau NaN, because a rebound spike follows that ramp |
 | 2026-12-31 | LFP analysis is chunk **C14**, before the v0.1.0 tag | Owner asked to plan it. Until then `lfp` is registered but cannot run, and a release should not contain an empty analysis |
 
 ## 4. Command reference
@@ -131,7 +132,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C8k | PSC analysis at given event positions (curated events) | C8k-0, C8i | ✅ 2026-12-29 |
 | C8l | Curation API in core: edit PSC events, add/remove spontaneous spikes, reject acquisitions, progress/cancel | C8k | ✅ 2026-12-29 |
 | C9 | Port GIN network tests to new classes | C8e–h | ✅ 2026-12-30 |
-| C9b | Ramp analysis class; step I-V range | C9 | ☐ |
+| C9b | Ramp analysis class; step I-V range | C9 | ✅ 2026-12-31 |
 | C13 | Evoked PSC analysis class (owner request) | C8d | ✅ 2026-12-31 |
 | C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ☐ |
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | ☐ |
@@ -279,6 +280,8 @@ Until resolved: `network` tests only run for sets already in `~/.clampsuite`; C9
 
 **Goal:** current ramps are analyzed by their own class, and the current-clamp class handles steps only. Background: BUG-59 and the 2026-12-30 log entries.
 
+**Done 2026-12-31**, see the session log. The spike code shared by both classes is in `analysis/spikes.py`.
+
 **Ramp class** (`analysis/ramp/acq.py`, `epoch.py`; proposed key `"ramp"`; follow the `chirp` package for structure and registration):
 - **Rheobase** per acquisition and per epoch: move `CurrentClampAcquisition.first_spike_current()` here. The ramp starts at `pulse_segments[0].amp`, which is not always 0 pA (ABF). Also report the threshold and shape of the first spike.
 - **Firing rate against current:** each inter-spike interval gives a rate (1 / interval) at the current reached at the middle of the interval. Output it as a table. It will not equal a step F-I curve, because the cell adapts during the ramp.
@@ -376,7 +379,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 ### C10 — Release hygiene
 - Author `CHANGELOG.md` 0.1.0 incl. **Breaking changes** (ExpManager API, filters→Preprocessors, acq classes→analysis classes, GUI → separate `clampsuitegui` package; `python -m clampsuite` gone; `openpyxl`/`xlsxwriter` no longer installed with core, so `DataFrame.to_excel` needs one of them installed separately); fold the never-released 0.0.5 section into 0.1.0. Sync version strings to `0.1.0` everywhere (BUG-10 resolution) — this is the first release after published 0.0.4 (2024-03).
-  - Also list the behavior changes collected from the session log. **Defaults:** spike `threshold_method` `"piecewise"`; PSC `baseline_method` `"climb"` (shorter rise times), `min_rise_time` 0.3 ms, `decay_rise` off. **C8l:** `AcquisitionData.acquisition` is read-only and cached (`clear_cache()` after changing `array` in place); `ExpManager.analyze()` returns `False` when cancelled, calls the callback after every acquisition and stores results only when it finishes; epoch classes implement `_build_tables()` instead of `features()`. **New in C8l:** hand editing of PSC events and spontaneous spikes, reject/restore, re-analysis of one epoch or acquisition. **New in C13:** the evoked PSC analysis (replaces the oEPSC module; now with several pulses, overlapping responses and failures) and `digital_pulses` from ABF files. **New in C14:** the LFP analysis. **Removed:** `functions/kde.py`, the `KDEpy` dependency, `clampsuite.types`, `curve_fit.psc_fit`.
+  - Also list the behavior changes collected from the session log. **Defaults:** spike `threshold_method` `"piecewise"`; PSC `baseline_method` `"climb"` (shorter rise times), `min_rise_time` 0.3 ms, `decay_rise` off. **C8l:** `AcquisitionData.acquisition` is read-only and cached (`clear_cache()` after changing `array` in place); `ExpManager.analyze()` returns `False` when cancelled, calls the callback after every acquisition and stores results only when it finishes; epoch classes implement `_build_tables()` instead of `features()`. **New in C8l:** hand editing of PSC events and spontaneous spikes, reject/restore, re-analysis of one epoch or acquisition. **New in C13:** the evoked PSC analysis (replaces the oEPSC module; now with several pulses, overlapping responses and failures) and `digital_pulses` from ABF files. **New in C9b:** the `ramp` analysis. Current ramps are no longer in the `current_clamp` results; rheobase of a ramp is the current at the first spike, no longer the final current. **C9b, steps:** `CurrentClampConfig.iv_end` defaults to 0 pA (`None` brings the old range back), `rectify` is removed from `CurrentClampConfig`, `iv_fit` and `fit_iv`; results of resampled recordings change (BUG-60). **New in C14:** the LFP analysis. **Removed:** `functions/kde.py`, the `KDEpy` dependency, `clampsuite.types`, `curve_fit.psc_fit`.
   - Document the evoked PSC and LFP analyses for users: settings, columns of the tables, how overlapping responses are separated, and the known limits. `docs/source/modules/oepsc_analysis.rst` still describes the old GUI and says that several peaks are not supported.
   - Python 3.15: `KDEpy` no longer blocks it. Decide whether to lift `numpy<2.4` and add a CI leg.
 - Sync version strings: fix `docs/source/conf.py` double `release` assignment; minimal README refresh (version, uv quickstart, branch; remove the `python -m clampsuite` install/run line — the GUI lives in `clampsuitegui` after C9a); rewrite `script_example.py` to the Registry API.
@@ -508,9 +511,27 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-58 | `loader/scanimage_loader.py` | **Open.** Never sets `units`, so voltage-clamp recordings (oEPSC, mEPSC, paired pulse) keep the `AcquisitionData` default `"mV"`. The ABF and JSON loaders set it. Label only, no analysis reads it | — |
 | BUG-59 | `analysis/current_clamp/epoch.py::get_epoch_features`, `fi_fit` | **Fixed 2026-12-30.** Ramps were treated as steps in the epoch table. (a) `Rheobase (pA)` is the ramp's *final* current, not the current at the first spike: 300 pA on `msn_current_clamp` AD0_53–56, where the old analysis had 176.9–193.0. Interpolating from the level before the ramp to its final level at the first threshold gives 193.0, 186.7, 191.2, 177.0, i.e. the old values within 0.1 pA (ABF ramps can start above 0 pA). (b) The F-I fit uses final ramp currents, so the ABF ramp fixture gets a plausible-looking but meaningless F-I curve | — |
 
+| BUG-60 | `analysis/current_clamp/acq.py` | **Fixed 2026-12-31 (C9b).** The pulse window was read before the first preprocessing run, so with a `Resample` preprocessor in `ExpManager` it stayed at the old sampling rate: 1000-5000 instead of 2000-10000 with `BSpline(order=2)`. It is now read after the trace is computed | C9b |
+| BUG-61 | `functions/curve_fit/iv_curve.py::fit_iv` | **Fixed 2026-12-31 (C9b).** Crashed when all currents were the same (scipy raises). Rare before; with `iv_end=0` two cycles with 0 pA as the only current at or below 0 are enough. NaN now | C9b |
+| BUG-62 | `analysis/current_clamp/acq.py::analyze` | **Open.** Analyzing an acquisition again (`ExpManager.analyze_acquisition` with other settings) keeps the old `rebound_spike` when the new run finds none (reproduced); from reading the code, `sag_fit` and `mem_tau_fit` too. A new `analyze()` of everything is not affected. `RampAcquisition` resets its results | — |
+
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C9b ✅
+
+- New `analysis/ramp` (key `ramp`): rheobase, firing rate per interval, I-V curve and resistance, ramp speed, tau and lag. Tables `Spike Parameters`, `Acq Parameters`, `Firing Rate`, `IV Curve` (1 ms bins) and `Epoch Parameters`. All reference values in the spec are reproduced and pinned.
+- Spike detection, measuring and the spike tables moved to `analysis/spikes.py`, used by both classes. `BaseEpochAnalysis.accepts()` says which acquisitions an analysis takes; `ExpManager` uses it in `analyze`, `analyze_epoch`, `analyze_acquisition` and `restore`.
+- Steps: `iv_end=0.0` by default, `rectify` and the BUG-59 ramp handling removed.
+- Before/after comparison of the 52 GIN steps and the two ABF step files, with two threshold methods: only the three I-V columns changed (membrane resistance 135.1 → 96.3, 151.7 → 149.9 and 61.4 → 52.3 MΩ).
+- Fixed on the way: **BUG-60** (pulse window of resampled recordings) and **BUG-61** (`fit_iv` with a single current).
+- Later ABF ramps start above threshold, so their resistance is meaningless (thousands of MΩ, one negative). Documented, not filtered.
+- Docs: new `analysis_methods/ramp_methods.rst` with the ramp-speed trade-off. The citation for the slow-ramp part (Platkiewicz and Brette 2011) was checked from its abstract only.
+- Correction to the 2026-12-30 entry "ramp analysis checked": the old ramp rate was spikes / (ramp end - first threshold), not (n - 1) / (last - first spike). It is 1.5-2.5 % higher than the new `Mean Rate (Hz)`, which matches the values in the spec.
+- Found, not fixed: **BUG-62** (old results left after a second analysis).
+- Offline 704 → **733 passed**, network 35 → **37 passed**, coverage 95 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+- Next chunk: **C14**.
 
 ### 2026-12-31 — PLAN amendment: C13 documented, C14 (LFP) planned; `KDEpy` removed
 
