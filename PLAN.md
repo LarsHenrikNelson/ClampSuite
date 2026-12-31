@@ -21,7 +21,7 @@
 | Toolchain | **uv only** (`uv run ...`); `pyproject.toml` is the single source of truth |
 | Python | `>=3.11`, CI 3.11-3.15 (dev env 3.14.1); numpy `<3` |
 | Test data | Committed ABF fixtures in `tests/data/abf/` and legacy JSON in `tests/data/json/` (offline); ScanImage and `CS_JSON` corpora from GIN (marker `network`; `CS_JSON/msn_current_clamp`, `CS_JSON/msn_epsc`) |
-| Branches | `dev_ref` = ACTIVE dev. `develop` (+95 vs main, 190 behind dev_ref) and `dev_alt` are STALE — no commits that `dev_ref` lacks; the owner deletes them at the release (C10) |
+| Branches | `dev_ref` = active dev, `main` = releases (fast-forward from `dev_ref`). `develop` and `dev_alt` were deleted on 2026-12-31 |
 
 **Recorded baseline (2026-11-30, pre-CHUNK-0):** `pytest -m "not network"` →
 **6 collection errors · 1 failure · 11 passed**. Suite is broken until CHUNK-1.
@@ -145,7 +145,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C9b | Ramp analysis class; step I-V range | C9 | ✅ 2026-12-31 |
 | C13 | Evoked PSC analysis class (owner request) | C8d | ✅ 2026-12-31 |
 | C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ✅ 2026-12-31 |
-| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | 🔄 all work on `dev_ref` done 2026-12-31; owner: push, merge, tag (steps in §6) |
+| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | ✅ 2026-12-31, tag `v0.1.0` |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C17 | Chirp and ATF writer fixes (BUG-64 to BUG-69) | C8f | ✅ 2026-12-31 |
 | C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | ☐ |
@@ -593,7 +593,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-10 | version strings | **Fixed 2026-12-31.** `__init__.py` 0.1.0 vs CHANGELOG 0.0.5 vs README v0.0.4 vs `conf.py` `release` assigned twice (0.0.4→0.0.5) | C10 |
 | BUG-11 | dep specs | `requirements.txt` missing `neo`/`KDEpy`; `env.yml` PyQt5-era; `requirements_dev.txt` black/tox unconfigured; 5 overlapping env definitions | C0 |
 | BUG-12 | `script_example.py` (root) | **Fixed 2026-12-31.** Demonstrates old ExpManager API (`create_exp`, `analyze_exp`...) | C10 |
-| BUG-13 | branches | `develop` 95 ahead of main but 190 behind dev_ref; `dev_alt` stale | C10 |
+| BUG-13 | branches | **Fixed 2026-12-31 (both deleted).** `develop` 95 ahead of main but 190 behind dev_ref; `dev_alt` stale | C10 |
 | BUG-14 | `analysis/current_clamp/acq.py` | Unused import of `fontTools.misc.bezierTools.curveCurveIntersections`; package only imported by luck via matplotlib's transitive fontTools. Import removed; no dep added | C0 |
 | BUG-15 | `functions/mspsc/create_events.py::create_events` | Read a nonexistent `_analysis_variables["event_index"]` key (stale from the MiniEvent rename) → `KeyError` swallowed by a blanket `except Exception` → the function **always returned `[]`**; the dedup/NaN guard used `or` (always true, so it neither deduplicated nor filtered NaN); `event_criteria`/`curve_fit_type` params accepted but never used (no screening, no fitting, despite the docstring). Zero callers — `analysis/postsynaptic/acq.py` inlines a corrected copy and only reuses `EventCriteria`/`check_event` | C8b (repaired, then the function removed per owner decision — see decision log 2026-12-01) |
 | BUG-16 | `functions/mspsc/event.py::decay` | `fit_object.params.tau` — `DExpDecayFit` has `tau_slow`, so `decay()` raised `AttributeError` for every `curve_fit_type=2` fit | C8b |
@@ -663,6 +663,12 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C10 ✅ v0.1.0 released
+
+- Owner request. CI green on `dev_ref` and `main` (`c2ad71a`, all 8 jobs each), `main` fast-forwarded, tag `v0.1.0` pushed.
+- Deleted locally and on GitHub, nothing in them was missing from `main`: `develop` (was `3c722f1`), `dev_alt` (was `e451a8f`).
+- Left for the owner: Read the Docs (step 5 of the C10 list) and a PyPI upload with the changed install commands (step 6).
 
 ### 2026-12-31 — C17 ✅
 
