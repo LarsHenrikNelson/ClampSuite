@@ -1,7 +1,7 @@
 # %% [markdown]
 # How to analyze recordings with ClampSuite. The example detects mEPSCs; the other
 # analyses work the same way with their own config (see the end). The plots need
-# matplotlib: `pip install "clampsuite[plotting]"`.
+# matplotlib: `pip install matplotlib`.
 
 # %%
 from pathlib import Path

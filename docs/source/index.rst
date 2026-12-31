@@ -8,8 +8,12 @@
 ClampSuite: a python package for analyzing slice electrophysiology data.
 ========================================================================
 
-**ClampSuite** is a Python package to analyze to slice electrophysiology data. ClampSuite
-can be used to analyze data through the GUI and import previously analyzed data through Python
+**ClampSuite** is a Python package to analyze slice electrophysiology data: current clamp, current
+ramps, chirps, spontaneous and evoked postsynaptic currents, spontaneous spikes and evoked LFPs. It
+reads ScanImage (.mat), Axon (.abf) and old ClampSuite (.json) files.
+
+Version 0.1.0 is used from Python scripts and notebooks. The GUI is being rebuilt as a separate
+package, ``clampsuitegui``; the last version with the old GUI is 0.0.4.
 
 
 .. toctree::
@@ -21,21 +25,6 @@ can be used to analyze data through the GUI and import previously analyzed data 
    analysis_methods/index
    script_usage/index
 
-.. card-carousel:: 2
-
-    .. card::
-        :img-background: _static/mini_analysis_snippet1.png
-
-    .. card::
-        :img-background: _static/cc_analysis_snippet1.png
-
-    .. card::
-      :img-background: _static/oepsc_analysis_snippet1.png
-
-    .. card::
-      :img-background: _static/lfp_analysis_snippet1.png
-
-
 .. grid:: 2
 
    .. grid-item-card::
@@ -43,7 +32,7 @@ can be used to analyze data through the GUI and import previously analyzed data 
       Getting started
       ^^^^^^^^^^^^^^^^
 
-      Start here for installation and basic GUI usage.
+      Start here for the installation.
 
       +++
 
@@ -59,7 +48,7 @@ can be used to analyze data through the GUI and import previously analyzed data 
       Modules
       ^^^^^^^^^
 
-      In-depth explanation of module included in ClampSuite
+      How to use the evoked PSC and LFP analyses, and the old GUI
 
       +++
 

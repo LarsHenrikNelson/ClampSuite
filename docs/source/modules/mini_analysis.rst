@@ -1,7 +1,9 @@
 .. _mini_analysis:
 
-Mini analysis
-================
+Mini analysis (old GUI)
+========================
+
+.. include:: /old_gui_notice.txt
 
 The mini analysis module is designed to analyzed spontaneous postsynaptic currents
 (mEPSCs, sEPSCs, mIPSCs, sIPSCs). Both outward (positive) and inward currents can be

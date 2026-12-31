@@ -1,5 +1,8 @@
-Basic GUI usage
+Old GUI (0.0.4)
 ================
+
+.. include:: /old_gui_notice.txt
+
 To start the GUI just make sure your environment has clampsuite installed and run
 ``python -m clampsuite`` in the command prompt/terminal.
 

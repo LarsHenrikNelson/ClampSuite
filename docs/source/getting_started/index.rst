@@ -2,7 +2,8 @@
 
 Getting Started
 ===============
-This guides goes through installation and basic GUI usage.
+This guide goes through the installation. To analyze recordings see
+:doc:`script usage </script_usage/index>`.
 
 .. toctree::
     :maxdepth: 1

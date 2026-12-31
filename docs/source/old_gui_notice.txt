@@ -1,0 +1,5 @@
+.. warning::
+
+   This page describes the GUI of ClampSuite 0.0.4. Version 0.1.0 has no GUI: it is being
+   rebuilt as a separate package, ``clampsuitegui``. Defaults and some measurements have
+   changed since then, so do not use this page for 0.1.0.

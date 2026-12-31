@@ -6,17 +6,17 @@
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 import os
+from pathlib import Path
 
 project = "ClampSuite"
 copyright = "2022, Lars Henrik Nelson"
 author = "Lars Henrik Nelson"
-release = "0.0.4"
-
-html_logo = "images/logo.png"
+# Single source of the version; read as text because clampsuite is not installed here.
+init = Path(__file__).parents[2] / "clampsuite" / "__init__.py"
+release = init.read_text().split('__version__ = "')[1].split('"')[0]
 
 json_url = "https://clampsuite.readthedocs.io/en/latest/_static/switcher.json"
 version_match = os.environ.get("READTHEDOCS_VERSION")
-release = "0.0.5"
 # If READTHEDOCS_VERSION doesn't exist, we're not on RTD
 # If it is an integer, we're in a PR build and the version isn't correct.
 # If it's "latest" → change to "dev" (that's what we want the switcher to call it)

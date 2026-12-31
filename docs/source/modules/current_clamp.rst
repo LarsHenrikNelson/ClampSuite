@@ -1,5 +1,7 @@
-Current clamp
-==================
+Current clamp (old GUI)
+========================
+
+.. include:: /old_gui_notice.txt
 
 The current clamp module is designed to analyze voltage pulses or voltage ramps while in
 current clamp. Current clamp has three steps; Setup, Analysis, and Final data. The current
