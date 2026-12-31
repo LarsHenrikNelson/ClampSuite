@@ -457,12 +457,20 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
+### 2026-12-31 — C13 follow-up: digital pulses of ABF files ✅
+
+- `ABFLoader` reads the digital outputs from the Clampex epoch table into `AcquisitionData.digital_pulses` (`DigitalPulse`: start, duration, channel). The evoked PSC analysis uses them before the command pulses; `digital_channel` selects one when several have pulses.
+- The pattern is only valid when `nDigitalEnable` is set: the committed ABF files have a leftover pattern with the outputs disabled.
+- Checked on an owner recording (electrical paired pulse, 51 ms, 8 sweeps, not committed): the artifacts are at the times from the header, and all 16 responses are measured with the default settings. Amplitudes do not depend on `artifact_window` (1 to 2 ms).
+- Fixed: latency and rise were measured on the line that replaces the artifact when it hid the start of the rise (latency -0.04 ms with a 2 ms window). They are NaN now.
+- Digital trains, alternating outputs and duration increments are only tested on made-up headers. C12 must store `digital_pulses`.
+
 ### 2026-12-31 — C13: evoked PSC analysis class ✅ (owner request, not a planned chunk; C9b is still next)
 
 - `functions/evoked_psc.py::EvokedPSC` (was a stub) measures the response to every pulse: amplitude, latency, 20-80 % rise, charge, 1/e decay, decay fit (1 or 2 exponentials) and failures. How overlapping responses are separated is in the decision log.
 - `analysis/evoked` (key `evoked_psc`) is implemented: tables `Pulse Parameters`, `Acq Parameters` and `Epoch Parameters` (one row per pulse; directions and pulse protocols are averaged separately). It runs through `ExpManager`.
-- Optical and electrical stimulation use the same settings. Stimulus artifacts are skipped (`artifact_window`, default 1 ms), not removed. A filter spreads an artifact before the analysis sees it, so filtered traces need a longer window. No recording with an electrical artifact was available; tested on synthetic ones only.
-- ABF files do not store the stimulator pulses, so they need `pulse_starts` in the config.
+- Optical and electrical stimulation use the same settings. Stimulus artifacts are skipped (`artifact_window`, default 1 ms), not removed. A filter spreads an artifact before the analysis sees it, so filtered traces need a longer window. Tested on synthetic artifacts, and on a real one in the follow-up above.
+- ABF files needed `pulse_starts` in the config (no longer, see the follow-up above).
 - BUG-57 fixed. `map_keys` knows `fc`.
 - Not done: hand editing of evoked responses, fits of the average trace, and full-waveform fits in the class (`iterative_full_fit` stays a standalone function).
 - New `tests/analysis/evoked_psc_test.py`; functions tests extended; 4 more network tests. Offline 679 → **726 passed**, network 31 → **35 passed**, coverage 95.12 %. `ruff check`, `ruff format --check`, `ty check` ✅.
