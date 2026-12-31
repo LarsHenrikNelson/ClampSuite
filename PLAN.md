@@ -148,7 +148,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | ✅ 2026-12-31, tag `v0.1.0` |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C17 | Chirp and ATF writer fixes (BUG-64 to BUG-69) | C8f | ✅ 2026-12-31 |
-| C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | 🔄 2026-12-31, waits for CI and the owner's approval of the look |
+| C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | ✅ 2026-12-31 |
 | C18 | Preprocessor fixes (BUG-70 to BUG-72), before the rest of the docs | — | ☐ |
 | C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a, C18 | ☐ |
 | C15c | Docs: LFP, loose patch and chirp examples and methods | C15a, C17 | ☐ |
@@ -677,17 +677,18 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
-### 2026-12-31 — C15a 🔄 (committed on `dev_ref`; push and approval left to the owner)
+### 2026-12-31 — C15a ✅
 
 - **Site** in `docs/source`: home, `get_started.md` (mEPSCs), `analyses/evoked_psc.md` (`paired_pulse`, and `msn_oepsc` for NMDA currents) and `api/`. Build: `uv run --group docs sphinx-build -W --keep-going docs/source docs/build/html` (about 20 s). Example and method are on one page per analysis, under `analyses/`.
 - **Old pages:** the GUI pages, the script page and `docs/requirements.txt` are deleted. `lfp.rst` and `ramp.rst` match the code and moved to `analyses/`, still without a running example. `analysis_methods/` (mini, current clamp, filtering) is **left out of the build** with `exclude_patterns` until C15b and C15d rewrite it; remove the exclusion then.
 - **`sample_data(name)`** in `clampsuite/datasets.py`, with 10 sets. `tests/data_downloads.py` is gone; the tests use `sample_data` and `download_files`. A connection that is closed too early is retried now (`IncompleteRead` is not an `OSError`).
 - **Docstrings:** the preprocessors had none and have one now, with their settings. Lists in the plot methods of `SpikeAcquisitionAnalysis` fixed; spike widths are in ms, not s.
-- **CI:** `.github/workflows/docs.yml` builds on every push and publishes from `main`. Not run yet.
+- **CI:** `.github/workflows/docs.yml` builds on every push and publishes from `main`. All checks green on `dev_ref` (`e633b8c`).
 - For the next pages: tag cells that load or analyze with `remove-output` (hides the progress and the `True` of `analyze`); show tables with more than 20 columns with `.T`, because pandas hides columns; `docs/source/matplotlibrc` sets the size of the plots.
 - Found, not fixed: BUG-70 to BUG-72 (preprocessors).
 - Offline 785 → **792 passed**, network **44 passed**; `ruff check`, `ruff format --check`, `ty check` ✅; docs build with `-W` ✅.
-- **Left for the owner:** approve the look; push `dev_ref` and check the Docs workflow; before `main` is pushed, set Settings > Pages > Source to "GitHub Actions", otherwise the deploy job fails. Read the Docs cannot build the new site (no `requirements.txt`). Then set C15a to ✅.
+- The owner approved the look. `main` is pushed only after the bugs are fixed (C18), so the site is not online yet.
+- **Left for the owner:** before `main` is pushed, set Settings > Pages > Source to "GitHub Actions", otherwise the deploy job fails. Read the Docs cannot build the new site (no `requirements.txt`); it stays until C15e.
 - Next chunk: **C18** (owner: the preprocessor bugs come before the rest of the docs), then **C15b**.
 
 ### 2026-12-31 — C10 ✅ v0.1.0 released
