@@ -141,6 +141,8 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ✅ 2026-12-31 |
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | 🔄 all work on `dev_ref` done 2026-12-31; owner: push, merge, tag (steps in §6) |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
+| C15 | Docs redo (Sphinx), next session | work of C10 on `dev_ref` (done) | ☐ |
+| C16 | Adaptation measures on a part of the spikes (`ai_sfa`) | C8e | ☐ |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
 | C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
 | C11c | PSC joint multi-event fit | C11b | ⏸ optional |
@@ -425,6 +427,46 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - `CurveFitBase` assumes a fixed parameter namedtuple per model, so a fit with a variable number of events needs either a separate multi-event fitter returning arrays or a per-cluster model — decide before starting.
 **Done when:** same gates; cluster fits recover generator parameters on synthetic clusters and beat C11b on them.
 
+### C15 — Docs redo (owner request 2026-12-31)
+
+**Goal:** replace the Sphinx docs. The owner found the old ones not very useful, and most of them are out of date. This chunk is the exception to ground rule 5. It can be done before or after the v0.1.0 tag (owner decides); if after, the pages of the old GUI are in the 0.1.0 docs.
+
+**State (2026-12-31)**
+- Match the current code: `modules/evoked_psc.rst`, `modules/lfp.rst`, `analysis_methods/ramp_methods.rst`, `getting_started/installation.rst`, `script_usage` (shows `script_example.py`).
+- Old GUI: `getting_started/gui.rst`, `modules/mini_analysis.rst`, `modules/current_clamp.rst` and their screenshots.
+- Out of date: `mini_methods.rst` (code with removed functions, original finder settings), `current_clamp_methods.rst` (no piecewise threshold; delta V of spiking sweeps is described differently), `filtering.rst` (written for the GUI: `fir_zero_1`, input fields). Their background explanations may be worth keeping.
+- Nothing: `chirp`, `spontaneous_spikes`, hand editing, reject/restore, legacy JSON import, `write_atf`, detrending and resampling.
+
+**Proposal (ask the owner before writing)**
+- One short page per analysis with the same parts: what it measures, how, settings, tables, limits. Plus pages for loading and preprocessing, `ExpManager`, and hand editing.
+- Generate the settings from the docstrings of the config classes (e.g. `sphinx.ext.autodoc`), so that they cannot differ from the code. Read the Docs must install `clampsuite` then; `.readthedocs.yaml` and `docs/requirements.txt` change.
+- Run the example code of the pages in CI, on the committed ABF files where possible, and build the docs in CI with `-W`. Move the docs dependencies to a uv `docs` group.
+- Say why a method was chosen and what it does badly. The decision log and the bug ledger have the reasons and measurements.
+
+**Ask the owner:** who the readers are (own lab or others), which figures are wanted, whether the old GUI pages can be deleted, and whether Sphinx stays.
+
+**Done when:** no page describes the old GUI or removed functions; every analysis in `AnalysisRegistry` has a page; the docs build with `-W` in CI; the examples run in CI; all other gates green.
+
+### C16 — Adaptation measures on a part of the spikes (owner request 2026-12-31, to consider)
+
+**Goal:** let the user choose which spikes `ai_sfa` uses. It now uses all spikes, so a fast doublet at the start can dominate it.
+
+**What others do**
+- Druckmann et al. (2007), equation 3: leave out the first *k* ISIs, with *k* the smaller of 4 and one fifth of the number of ISIs, to ignore the transient at the start.
+- eFEL: `adaptation_index` leaves out the first spikes, the smaller of 2 and 10 % by default; `adaptation_index_2` leaves out the first.
+- Owner, seen in papers: only the last 4 spikes, or all but the first 2. Find the references before documenting them.
+
+**Proposal**
+- One function that selects the spikes, used before the measure, instead of arguments in every `*_sfa` function. It must cover: all (default, results do not change), leave out the first *n*, only the last *n*, and the rule of Druckmann. Count spikes or ISIs, but not both, and say which.
+- Settings in `CurrentClampAcquisitionConfig`. The number of spikes used goes in the tables next to the index.
+- With too few spikes left the result is NaN. No silent fallback to all spikes.
+
+**Ask the owner:** which options are needed; whether the selection also applies to `local_sfa`, `divisor_sfa` and the coefficient of variation (`adaptation_index` is about the first three spikes, so it should not); whether the default stays all spikes; whether `spontaneous_spikes` needs it.
+
+**Compare before choosing a default:** the options on the spiking sweeps of `msn_current_clamp` and the ABF files: how much the index changes, and how many sweeps become NaN.
+
+**Done when:** hand-calculated tests for every option, including trains that are too short; default results unchanged unless the owner decides otherwise; CHANGELOG entry; all gates green.
+
 ### C12 — Native persistence format (design first)
 **Status:** design open — the owner has not chosen a format. First step: the **NWB prototype (C12-proto, below)**. Do not start implementation until the decisions below are recorded in the decision log.
 **Goal:** save and reopen an experiment (raw data + preprocessing + analysis configs + hand curation) in a compact binary file that replaces JSON.
@@ -532,6 +574,10 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
+### 2026-12-31 — PLAN amendment: C15 (docs redo) and C16 (spike selection for `ai_sfa`) added (no chunk executed)
+
+- Owner request. The owner starts C15 in a new session.
+
 ### 2026-12-31 — C10 🔄 (work on `dev_ref` done; push, merge and tag left to the owner)
 
 - **Dependencies:** numpy `<3`. The lock moved to numpy 2.6.0 (2.4.6 on Python 3.11), scipy 1.18.1, pandas 3.1.2, neo 0.14.6, quantities 0.17.0, ty 1.5.0. `neo>=0.14.6` is a floor: older versions allow quantities 0.16.2, which cannot be imported with the new numpy. No result changes.
@@ -542,7 +588,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - Tip: `uv run --with pytest-xdist pytest -n 4` with `OPENBLAS_NUM_THREADS=1`. Without the variable, parallel runs are several times slower.
 - Not done: `mini_methods.rst` has example code with removed functions (`filtering_functions`, `plot_acq_y`), and `current_clamp_methods.rst` predates the new analysis. The `data` extra (`h5py`) is not used by any code.
 - **License (follow-up):** BSD-3-Clause, see the decision log. `ai_sfa` is written from Druckmann et al. (2007), equation 3; it was close to the code of Allen IPFX, whose license forbids commercial use. Same results on 20 000 random trains.
-- Next chunk after the release: **C11a**.
+- Next chunk: **C15** (docs), then **C16**. Neither needs the tag.
 
 ### 2026-12-31 — C14 follow-up: fiber volleys without a dip ✅
 
