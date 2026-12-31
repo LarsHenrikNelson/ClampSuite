@@ -23,7 +23,6 @@ Anaconda
 Dependencies
 ~~~~~~~~~~~~~~
 -  `bottleneck <https://github.com/pydata/bottleneck>`_
--  `KDEpy <https://kdepy.readthedocs.io/en/latest/index.html>`
 -  `numpy <https://numpy.org/>`_
 -  `openpyxl <https://openpyxl.readthedocs.io/en/stable/>`_
 -  `pandas <https://pandas.pydata.org/>`_
