@@ -12,6 +12,7 @@ from ...functions.evoked_psc import (
 from ...functions.utilities import map_keys
 from ..base import BaseAcquisitionAnalysis, BaseAcquisitionConfig, PlotOutput
 from ..registry import register_acq_config, register_acquisition
+from ..stimulus import stimulus_starts
 
 
 @register_acq_config
@@ -116,7 +117,9 @@ class EvokedPSCAcquisition(BaseAcquisitionAnalysis):
             result = EvokedPSC(
                 data=trace,
                 sample_rate=self.acq_data.fs,
-                pulse_starts=self._pulse_starts(config),
+                pulse_starts=stimulus_starts(
+                    self.acq_data, config.pulse_starts, config.digital_channel
+                ),
                 direction=direction,
                 baseline_window=config.baseline_window,
                 artifact_window=config.artifact_window,
@@ -133,26 +136,6 @@ class EvokedPSCAcquisition(BaseAcquisitionAnalysis):
             raise ValueError(f"Acquisition {self.acq_data.acq_number}: {err}") from err
         self._analysis_done()
         self._result = result
-
-    def _pulse_starts(self, config: EvokedPSCAcquisitionConfig) -> list[float]:
-        if config.pulse_starts is not None:
-            return list(config.pulse_starts)
-        pulses = self.acq_data.digital_pulses
-        channels = sorted({pulse.channel for pulse in pulses})
-        channel = config.digital_channel
-        if channel is None and len(channels) > 1:
-            raise ValueError(
-                f"digital outputs {channels} all have pulses, set digital_channel"
-            )
-        if channel is not None and channel not in channels:
-            raise ValueError(f"digital output {channel} has no pulses, only {channels}")
-        if channels:
-            return [p.start for p in pulses if channel is None or p.channel == channel]
-        # Odd segments are the pulses, see ``PulseSegment``.
-        starts = [s.start for s in self.acq_data.pulse_segments[1::2] if s.amp != 0]
-        if not starts:
-            raise ValueError("no stimulation pulses found, set pulse_starts")
-        return starts
 
     def _analyzed(self) -> EvokedPSC:
         if self._result is None:

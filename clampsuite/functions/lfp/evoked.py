@@ -1,228 +1,251 @@
-"""Mixin functions for evoked LFP acquisition analysis.
-
-These functions are the computational core for a not-yet-implemented LFP
-analysis class (owner note, C8d: they were stripped from the old class,
-which is why they take ``self``).  They expect a host object providing
-``filtered_array`` (the filtered LFP trace), ``_pulse_start`` (pulse
-onset in samples) and ``s_r_c`` (samples per millisecond), and they
-populate ``fp_y``/``_fp_x`` (field potential), ``fv_y``/``_fv_x`` (fiber
-volley) and ``max_x``/``max_y`` plus ``slope_y``/``_slope_x`` (field
-potential onset slope).
-
-The expected signal shape is a bimodal optogenetic-stimulus response: a
-low-amplitude fiber volley followed by a much larger field-response
-deflection, both negative-going in the filtered trace.  Positive-going
-responses produce the ``np.nan`` not-found sentinel instead of values.
-"""
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy import signal
 
+from ..evoked_trace import baseline_and_noise, pulse_indices, remove_artifacts
 
-def field_potential(self) -> None:
+# The slope is fitted between these fractions of the amplitude.
+_SLOPE_RANGE = (0.1, 0.9)
+# Fewer samples do not give a meaningful line.
+_MIN_SLOPE_SAMPLES = 3
+
+
+@dataclass(frozen=True)
+class LFPResponse:
+    """The field response to one pulse.
+
+    Indices are samples of the trace, -1 when something was not found.
+    Amplitudes are relative to the baseline and negative, like the response. Values
+    that were not found are NaN.
+
+    Attributes:
+        pulse_index: Start of the pulse.
+        fv_index: Peak of the fiber volley.
+        fv_amplitude: Amplitude of the fiber volley (mV).
+        fp_index: Peak of the field potential.
+        fp_amplitude: Amplitude of the field potential (mV).
+        slope_start: Where the field potential starts, after the fiber volley.
+        fit_start: First sample of the slope fit.
+        fit_end: End of the slope fit (exclusive).
+        slope: Slope of the field potential (mV/ms).
+        intercept: Value of the fitted line at the pulse, relative to the baseline.
     """
-    Find the field potential as the largest negative deflection within
-    the window from 4.4 ms to 20 ms after the pulse start.
 
-    The window is expected to contain the bimodal response: the fiber
-    volley (low amplitude) and the field response (much larger), both
-    negative-going, so the field potential is the window minimum.  If
-    the window is not negative-going (``abs(max) >= abs(min)``, e.g. a
-    positive-going response or a window dominated by the zero baseline),
-    ``fp_y`` and ``_fp_x`` are set to ``np.nan``.
+    pulse_index: int
+    fv_index: int = -1
+    fv_amplitude: float = np.nan
+    fp_index: int = -1
+    fp_amplitude: float = np.nan
+    slope_start: int = -1
+    fit_start: int = -1
+    fit_end: int = -1
+    slope: float = np.nan
+    intercept: float = np.nan
 
-    Returns
-    -------
-    None.
+    @property
+    def slope_ratio(self) -> float:
+        """Slope divided by the fiber volley amplitude (1/ms)."""
+        return self.slope / self.fv_amplitude
 
+
+class EvokedLFP:
+    """Measures the field response to every pulse of one trace.
+
+    The response is a small fiber volley followed by a larger field potential, both
+    negative. Positive responses are not found. All levels are relative to the mean
+    of the ``baseline_window`` before the first pulse, also for later pulses.
+
+    - Field potential: the minimum of ``field_potential_window``.
+    - Fiber volley: the first dip before the field potential that is wide enough and
+      above the noise, or else the minimum of the fiber volley window. It is only
+      searched when there is a field potential.
+    - Slope start: the highest bump between the two, or else ``slope_delay`` after
+      the volley. Without a volley it is the highest point before the field
+      potential.
+    - Slope: a line through the samples between 10 and 90 % of the amplitude from the
+      slope start to the peak. Both limits are searched backwards from the peak.
+
+    A minimum on the edge of its window is the flank of something else and does not
+    count. Low-pass filter noisy traces first: single noisy samples can pass for a
+    fiber volley and shorten the slope fit.
+
+    Args:
+        data: The trace.
+        sample_rate: Sampling rate in Hz.
+        pulse_starts: Start of every pulse in ms.
+        baseline_window: Length of the baseline before the first pulse in ms.
+        artifact_window: Time after each pulse start that is ignored, in ms. The
+            trace is replaced by a straight line there.
+        field_potential_window: Start and end of the field potential search after
+            each pulse in ms. It ends earlier when the next pulse does.
+        fiber_volley_window: Earliest start and latest end of the fiber volley
+            search after each pulse in ms.
+        fiber_volley_gap: The fiber volley search ends this long before the field
+            potential, in ms.
+        early_field_potential: Field potentials before this time after the pulse, in
+            ms, use ``early_fiber_volley_gap`` instead.
+        early_fiber_volley_gap: See ``early_field_potential``.
+        min_width: Shortest dip or bump, at half height, in ms.
+        slope_delay: Slope start after the fiber volley when there is no bump, in ms.
+        field_potential_threshold: A field potential is found when it is larger than
+            this many standard deviations of the baseline noise.
+        fiber_volley_threshold: The same for the fiber volley.
     """
-    # The end value was chosed based on experimental data.
-    w_end = self._pulse_start + int(20 * self.s_r_c)
 
-    # The start value was chosen based on experimental data.
-    w_start = self._pulse_start + int(4.4 * self.s_r_c)
-
-    if abs(np.max(self.filtered_array[w_start:w_end])) < abs(
-        np.min(self.filtered_array[w_start:w_end])
+    def __init__(
+        self,
+        data: np.ndarray,
+        sample_rate: float,
+        pulse_starts: Sequence[float] | np.ndarray,
+        baseline_window: float = 50.0,
+        artifact_window: float = 0.5,
+        field_potential_window: tuple[float, float] = (4.4, 20.0),
+        fiber_volley_window: tuple[float, float] = (0.9, 49.0),
+        fiber_volley_gap: float = 4.0,
+        early_field_potential: float = 7.4,
+        early_fiber_volley_gap: float = 2.0,
+        min_width: float = 0.5,
+        slope_delay: float = 1.0,
+        field_potential_threshold: float = 4.0,
+        fiber_volley_threshold: float = 3.0,
     ):
-        self.fp_y = np.min(self.filtered_array[w_start:w_end])
-        self._fp_x = np.argmin(self.filtered_array[w_start:w_end]) + w_start
-    else:
-        self.fp_y = np.nan
-        self._fp_x = np.nan
+        for name, window in (
+            ("field potential", field_potential_window),
+            ("fiber volley", fiber_volley_window),
+        ):
+            if not 0 <= window[0] < window[1]:
+                raise ValueError(f"The {name} window must end after it starts")
+        self.data = np.asarray(data, dtype=float)
+        self.sample_rate = sample_rate
+        self.s_r_c = sample_rate / 1000
+        self.baseline_window = baseline_window
+        self.artifact_window = artifact_window
+        self.field_potential_window = field_potential_window
+        self.fiber_volley_window = fiber_volley_window
+        self.fiber_volley_gap = fiber_volley_gap
+        self.early_field_potential = early_field_potential
+        self.early_fiber_volley_gap = early_fiber_volley_gap
+        self.min_width = min_width
+        self.slope_delay = slope_delay
+        self.field_potential_threshold = field_potential_threshold
+        self.fiber_volley_threshold = fiber_volley_threshold
 
-
-def find_fiber_volley(self) -> None:
-    """
-    Find the fiber volley as the first negative deflection between the
-    pulse start and the field potential.
-
-    The volley is located with ``scipy.signal.find_peaks`` on the
-    negated trace (minimum half-width 0.5 ms); if no peak is found, the
-    windowed minimum from :func:`fiber_volley_sec` is used instead.  A
-    missing field potential (``None`` or NaN ``_fp_x``) propagates:
-    ``fv_y`` and ``_fv_x`` are set to ``np.nan``.
-
-    Returns
-    -------
-    None.
-
-    """
-    if self._fp_x is None or np.isnan(self._fp_x):
-        self.fv_y = np.nan
-        self._fv_x = np.nan
-    else:
-        peaks, _ = signal.find_peaks(
-            -1 * self.filtered_array[self._pulse_start : self._fp_x],
-            width=int(0.5 * self.s_r_c),
+        self._pulses = pulse_indices(pulse_starts, self.s_r_c, self.data.size)
+        self._ends = np.r_[self._pulses[1:], self.data.size]
+        first = self._pulses[0]
+        self.baseline, self.noise = baseline_and_noise(
+            self.data[max(first - self._samples(baseline_window), 0) : first]
         )
-        if len(peaks) > 0:
-            self._fv_x = int(peaks[0] + self._pulse_start)
-            self.fv_y = self.filtered_array[self._fv_x]
-        else:
-            self.fv_y, self._fv_x = self.fiber_volley_sec()
+        self._hidden = self._samples(artifact_window)
+        clean = remove_artifacts(self.data, self._pulses, self._hidden)
+        # Baseline at zero and responses upwards.
+        self._trace = self.baseline - clean
+        self.responses: list[LFPResponse] = []
 
-
-def fiber_volley_sec(self) -> tuple[float, float | int]:
-    """
-    Find the fiber volley as the windowed minimum before the field
-    potential.
-
-    The search window starts 0.9 ms after the pulse start.  It ends
-    2 ms before the field potential when the field potential occurs
-    within 7.4 ms of the pulse start, otherwise 4 ms before it, capped
-    at 49 ms after the pulse start.
-
-    Returns
-    -------
-    tuple[float, float | int]
-        ``(fv_y, fv_x)`` with ``fv_x`` an absolute sample index.  When
-        the field potential sits so close to the pulse start that the
-        window is empty, both values are ``np.nan``.
-
-    """
-    w_start = self._pulse_start + int(0.9 * self.s_r_c)
-    if self._fp_x < (self._pulse_start + int(7.4 * self.s_r_c)):
-        w_end = self._fp_x - int(2 * self.s_r_c)
-    else:
-        w_end = self._fp_x - int(4 * self.s_r_c)
-        if w_end > (self._pulse_start + int(49 * self.s_r_c)):
-            w_end = self._pulse_start + int(49 * self.s_r_c)
-    if w_end <= w_start:
-        return np.nan, np.nan
-    fv_y = np.min(self.filtered_array[w_start:w_end])
-    fv_x = np.argmin(self.filtered_array[w_start:w_end]) + w_start
-    return fv_y, int(fv_x)
-
-
-def find_slope_array_sec(self, w_end: int | float | None) -> None:
-    """
-    Compute the field-potential onset slope arrays relative to the fiber
-    volley window.
-
-    The volley window starts at ``w_start`` (the minimum of the trace
-    from 0.9 ms after the pulse start to ``x``, where ``x`` sits 1.9 ms
-    (field potential within 7.4 ms of the pulse start) or 3.9 ms (and
-    capped at 4.9 ms) before ``w_end``).  ``max_x``/``max_y`` become the
-    largest positive deflection between ``w_start`` and ``w_end`` and
-    ``slope_y``/``_slope_x`` the middle 10-90 % of the trace from
-    ``max_x`` to ``w_end``; the two arrays stay aligned
-    sample-for-sample.
-
-    A ``w_end`` that is ``None`` or NaN, or a volley window that would be
-    empty, produces the NaN sentinel row ``[np.nan]`` for both slope
-    arrays and NaN ``max_x``/``max_y``.
-
-    Returns
-    -------
-    None.
-
-    """
-    start = self._pulse_start
-    x_values = np.arange(self.filtered_array.size)
-    if w_end is not None and not np.isnan(w_end):
-        w_end = int(w_end)
-        if w_end < (start + int(7.4 * self.s_r_c)):
-            x = w_end - int(1.9 * self.s_r_c)
-        else:
-            x = w_end - int(3.9 * self.s_r_c)
-            if x > (start + int(4.9 * self.s_r_c)):
-                x = start + int(4.9 * self.s_r_c)
-        if x <= (start + int(0.9 * self.s_r_c)):
-            # The volley window would be empty; report the not-found
-            # sentinel instead of crashing on the argmin below.
-            self.max_x = np.nan
-            self.max_y = np.nan
-            self.slope_y = [np.nan]
-            self._slope_x = [np.nan]
-            return
-        w_start = np.argmin(
-            self.filtered_array[(start + int(0.9 * self.s_r_c)) : x]
-        ) + (start + int(0.9 * self.s_r_c))
-        self.max_x = np.argmax(self.filtered_array[w_start:w_end]) + w_start
-        self.max_y = np.max(self.filtered_array[w_start:w_end])
-        y_array_subset = self.filtered_array[self.max_x : w_end]
-        x_array_subset = x_values[self.max_x : w_end]
-        self.slope_y = y_array_subset[
-            int(len(y_array_subset) * 0.1) : int(len(y_array_subset) * 0.9)
+    def analyze(self) -> list[LFPResponse]:
+        """Measure every response, in the order of the pulses."""
+        self.responses = [
+            self._measure(int(pulse), int(end))
+            for pulse, end in zip(self._pulses, self._ends, strict=True)
         ]
-        self._slope_x = x_array_subset[
-            int(len(x_array_subset) * 0.1) : int(len(x_array_subset) * 0.9)
-        ]
-    else:
-        self.max_x = np.nan
-        self.max_y = np.nan
-        self.slope_y = [np.nan]
-        self._slope_x = [np.nan]
+        return self.responses
 
+    def slope_line(self, response: LFPResponse) -> tuple[np.ndarray, np.ndarray]:
+        """Sample indices and values of a slope fit, in the frame of the trace."""
+        index = np.arange(response.fit_start, response.fit_end)
+        x = (index - response.pulse_index) / self.s_r_c
+        return index, response.intercept + response.slope * x + self.baseline
 
-def find_slope_start(self):
-    """
-    Find the start of the field-potential onset slope as the largest
-    positive deflection between the fiber volley and the field
-    potential.
+    def _samples(self, ms: float) -> int:
+        return int(round(ms * self.s_r_c))
 
-    The search runs ``scipy.signal.find_peaks`` (minimum half-width
-    0.5 ms) on the trace between ``_fv_x`` and ``_fp_x`` and takes the
-    tallest peak; with no peak the search falls back to 1 ms after the
-    fiber volley.  Sets ``max_x``/``max_y``.
+    def _measure(self, pulse: int, end: int) -> LFPResponse:
+        response = LFPResponse(pulse_index=pulse)
+        fp = self._field_potential(pulse, end)
+        if fp is None:
+            return response
+        fv = self._fiber_volley(pulse, fp)
+        if fv is not None:
+            response = replace(
+                response, fv_index=fv, fv_amplitude=-float(self._trace[fv])
+            )
+        start = self._slope_start(pulse, fv, fp)
+        response = replace(
+            response,
+            fp_index=fp,
+            fp_amplitude=-float(self._trace[fp]),
+            slope_start=start,
+        )
+        return self._fit_slope(response)
 
-    Returns
-    -------
-    None.
+    def _peak(self, start: int, end: int, threshold: float) -> int | None:
+        """Largest response in a window, if it is above the noise."""
+        if end - start < 3:
+            return None
+        peak = start + int(np.argmax(self._trace[start:end]))
+        if peak in (start, end - 1) or self._trace[peak] <= threshold * self.noise:
+            return None
+        return peak
 
-    """
-    peaks, _ = signal.find_peaks(
-        self.filtered_array[self._fv_x : self._fp_x], width=int(0.5 * self.s_r_c)
-    )
-    if len(peaks) > 0:
-        indices = peaks + self._fv_x
-        temp = np.argmax(self.filtered_array[indices])
-        self.max_x = indices[temp]
-    else:
-        self.max_x = self._fv_x + int(1 * self.s_r_c)
-    self.max_y = self.filtered_array[self.max_x]
+    def _field_potential(self, pulse: int, end: int) -> int | None:
+        start, stop = (pulse + self._samples(t) for t in self.field_potential_window)
+        start, stop = max(start, pulse + self._hidden), min(stop, end)
+        peak = self._peak(start, stop, self.field_potential_threshold)
+        # A larger positive deflection: this is not a negative response.
+        if peak is None or -self._trace[start:stop].min() >= self._trace[peak]:
+            return None
+        return peak
 
+    def _fiber_volley(self, pulse: int, fp: int) -> int | None:
+        early = fp < pulse + self._samples(self.early_field_potential)
+        gap = self.early_fiber_volley_gap if early else self.fiber_volley_gap
+        start, stop = (pulse + self._samples(t) for t in self.fiber_volley_window)
+        # Dips closer to the field potential are noise on its rise.
+        stop = min(stop, fp - self._samples(gap))
+        for dip in pulse + self._bumps(self._trace[pulse:fp]):
+            large = self._trace[dip] > self.fiber_volley_threshold * self.noise
+            if pulse + self._hidden < dip < stop and large:
+                return int(dip)
+        start = max(start, pulse + self._hidden)
+        return self._peak(start, stop, self.fiber_volley_threshold)
 
-def find_slope_array(self) -> None:
-    """
-    Compute the field-potential onset slope arrays from ``max_x`` (the
-    slope start) to the field potential.
+    def _bumps(self, y: np.ndarray) -> np.ndarray:
+        """Local maxima that are at least ``min_width`` wide."""
+        width = max(self._samples(self.min_width), 1)
+        return signal.find_peaks(y, width=width)[0]
 
-    ``slope_y``/``_slope_x`` become the middle 10-90 % of the trace from
-    ``max_x`` to ``_fp_x`` (inclusive); the two arrays stay aligned
-    sample-for-sample.
+    def _slope_start(self, pulse: int, fv: int | None, fp: int) -> int:
+        if fv is None:
+            first = pulse + self._hidden
+            return first + int(np.argmin(self._trace[first:fp]))
+        # The response points upwards, so the bump between the two is a dip here.
+        bumps = fv + self._bumps(-self._trace[fv:fp])
+        if bumps.size:
+            return int(bumps[np.argmin(self._trace[bumps])])
+        return min(fv + self._samples(self.slope_delay), fp - 1)
 
-    Returns
-    -------
-    None.
-
-    """
-    x_array_subset = np.arange(self.max_x, self._fp_x + 1)
-    y_array_subset = self.filtered_array[self.max_x : self._fp_x + 1]
-    self.slope_y = y_array_subset[
-        int(len(y_array_subset) * 0.1) : int(len(y_array_subset) * 0.9)
-    ]
-    self._slope_x = x_array_subset[
-        int(len(x_array_subset) * 0.1) : int(len(x_array_subset) * 0.9)
-    ]
+    def _fit_slope(self, response: LFPResponse) -> LFPResponse:
+        start, fp = response.slope_start, response.fp_index
+        y = self._trace[start : fp + 1] - self._trace[start]
+        if y[-1] <= 0:
+            return response
+        low, high = (fraction * y[-1] for fraction in _SLOPE_RANGE)
+        # Both exist: the first sample is zero.
+        last = int(np.flatnonzero(y < high)[-1])
+        first = int(np.flatnonzero(y[: last + 1] < low)[-1]) + 1
+        if last + 1 - first < _MIN_SLOPE_SAMPLES:
+            return response
+        index = np.arange(start + first, start + last + 1)
+        x = (index - response.pulse_index) / self.s_r_c
+        slope, intercept = np.polyfit(x, -self._trace[index], 1)
+        if slope >= 0:  # Only noise between the limits.
+            return response
+        return replace(
+            response,
+            fit_start=int(index[0]),
+            fit_end=int(index[-1]) + 1,
+            slope=float(slope),
+            intercept=float(intercept),
+        )

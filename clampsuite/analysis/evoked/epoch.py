@@ -5,6 +5,7 @@ import pandas as pd
 from ...loader.acquisition_data import AcquisitionData
 from ..base import BaseConfig, BaseEpochAnalysis
 from ..registry import register_epoch, register_epoch_config
+from ..stimulus import pulse_protocols
 from .acq import EvokedPSCAcquisition, EvokedPSCAcquisitionConfig
 
 
@@ -98,13 +99,8 @@ class EvokedPSCEpoch(BaseEpochAnalysis[EvokedPSCConfig]):
         Ratio`` is the ratio of the mean amplitudes, because the mean of the ratios
         of single acquisitions is too high when amplitudes vary.
         """
-        time = "Time After First Pulse (ms)"
-        # Pulse times that differ by less than 10 us are the same protocol.
-        protocol = pulse_params.groupby("Acq Number")[time].transform(
-            lambda times: str(tuple(times.round(2)))
-        )
         rows = []
-        groups = pulse_params["Direction"] + protocol
+        groups = pulse_params["Direction"] + pulse_protocols(pulse_params)
         for _, group in pulse_params.groupby(groups, sort=False):
             direction = group["Direction"].iloc[0]
             by_pulse = group.drop(

@@ -3,12 +3,7 @@
 Current clamp is compared with the results the old ClampSuite (0.0.5) saved for
 the same 56 recordings. There are no old results for the mEPSC set, so those
 tests check the screening criteria, the event direction and the event counts.
-
-``lfp`` is registered but not implemented yet. The olfp recordings therefore test
-the functions that class will be built from.
 """
-
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -17,12 +12,13 @@ import pytest
 from clampsuite.analysis.current_clamp.acq import CurrentClampAcquisitionConfig
 from clampsuite.analysis.current_clamp.epoch import CurrentClampConfig
 from clampsuite.analysis.evoked.epoch import EvokedPSCConfig
+from clampsuite.analysis.lfp.epoch import LFPConfig
 from clampsuite.analysis.postsynaptic.acq import PostSynapticAcquisitionConfig
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig
 from clampsuite.analysis.ramp.acq import RampAcquisitionConfig
 from clampsuite.analysis.ramp.epoch import RampConfig
 from clampsuite.functions.evoked_psc import EvokedPSC
-from clampsuite.functions.lfp import evoked
+from clampsuite.functions.lfp.evoked import EvokedLFP
 from clampsuite.loader import AcquisitionData, ScanImageLoader
 from clampsuite.manager import ExpManager
 from clampsuite.preprocess.detrend import Mean
@@ -323,25 +319,41 @@ def test_evoked_psc_tail_follows_a_real_decay(oepsc_data_scanimage, isi):
 
 
 def test_olfp_field_potential(olfp_data_scanimage):
-    acqs = load(olfp_data_scanimage, [Mean(850, 950), LFP_LOWPASS])
-    assert len(acqs) == 10
-    for acq in acqs:
-        host = SimpleNamespace(
-            filtered_array=acq.acquisition,
-            _pulse_start=acq.pulse_start_index,
-            s_r_c=acq.s_r_c,
-        )
-        host.fiber_volley_sec = lambda host=host: evoked.fiber_volley_sec(host)
-        evoked.field_potential(host)
-        evoked.find_fiber_volley(host)
-        evoked.find_slope_start(host)
-        evoked.find_slope_array(host)
+    tables = analyze(olfp_data_scanimage, LFPConfig(), [Mean(850, 950), LFP_LOWPASS])
+    (epoch,) = tables.values()
+    pulses = epoch["Pulse Parameters"].set_index("Acq Number").sort_index()
+    assert list(pulses.index) == list(range(1, 11))
 
-        latency = (host._fp_x - host._pulse_start) / acq.s_r_c
-        assert 8 < latency < 13
-        assert -0.07 < host.fp_y < -0.045
-        # The fiber volley comes first and is smaller.
-        assert host._pulse_start < host._fv_x < host.max_x < host._fp_x
-        assert host.fp_y < host.fv_y < 0
-        slope = np.polyfit(host._slope_x / acq.s_r_c, host.slope_y, 1)[0]
-        assert slope < 0
+    # Positions (0.1 ms after the pulse) found by the functions of the old class.
+    # Its fiber volleys of 3 and 7 were on the edge of the search window, on the
+    # rise of the field potential, and are no longer reported.
+    field = pulses["Field Potential Time To Peak (ms)"] * 10
+    assert field.tolist() == pytest.approx(
+        [105, 113, 105, 103, 96, 99, 97, 108, 90, 103]
+    )
+    volley = pulses["Fiber Volley Time To Peak (ms)"] * 10
+    assert volley.tolist() == pytest.approx(
+        [30, 28, np.nan, 44, 29, 21, np.nan, 23, 33, 22], nan_ok=True
+    )
+    amplitude = pulses["Field Potential (mV)"]
+    assert amplitude.between(-0.07, -0.045).all()
+    found = pulses[pulses["Fiber Volley Found"]]
+    assert (found["Field Potential (mV)"] < found["Fiber Volley (mV)"]).all()
+    assert (found["Fiber Volley (mV)"] < 0).all()
+    assert pulses["Slope (mV/ms)"].between(-0.015, -0.003).all()
+
+    (row,) = epoch["Epoch Parameters"].to_dict("records")
+    assert row["Acquisitions"] == 10
+    assert row["Field Potential Found"] == 1
+    assert row["Fiber Volley Found"] == pytest.approx(0.8)
+
+
+def test_olfp_baseline_has_no_field_potentials(olfp_data_scanimage):
+    """Pulses that never happened. The old rules found a response at a third."""
+    starts = range(100, 960, 20)
+    found = [
+        EvokedLFP(acq.acquisition, acq.fs, [start]).analyze()[0].fp_index >= 0
+        for acq in load(olfp_data_scanimage, [Mean(850, 950), LFP_LOWPASS])
+        for start in starts
+    ]
+    assert np.mean(found) < 0.03

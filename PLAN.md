@@ -91,6 +91,7 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | `functions/kde.py` and the `KDEpy` dependency are removed. The old GUI is not a reason to keep code in core | Owner: the old GUI is mostly non-functional and core is finished first. `kde.py` only served its mini analysis plots |
 | 2026-12-31 | C9b details: (a) every value in the ramp epoch table comes from the first spiking ramp of each cycle, or from all ramps when none spikes; (b) with only one of `iv_start`/`iv_end` set, the other side is open; (c) a tau at the limit of the fit window is NaN; (d) epoch classes skip acquisitions they do not accept, also when used without `ExpManager` | Chosen by Claude, not yet reviewed by the owner. (a) keeps speed, tau and lag next to the rheobase they belong to; on the ABF ramp fixture this makes the epoch tau NaN, because a rebound spike follows that ramp |
 | 2026-12-31 | LFP analysis is chunk **C14**, before the v0.1.0 tag | Owner asked to plan it. Until then `lfp` is registered but cannot run, and a release should not contain an empty analysis |
+| 2026-12-31 | C14 details: (a) thresholds are 4 noise SDs for the field potential and 3 for the fiber volley; (b) a minimum on the edge of its search window is not a response; (c) dips closer to the field potential than the fiber volley gap are not a volley; (d) without a volley the slope starts at the highest point before the field potential, and slope / volley is NaN; (e) amplitudes and slopes keep the sign of the trace (negative), unlike C13; (f) later pulses are measured from the baseline before the first pulse, without subtracting the earlier response; (g) `artifact_window` is 0.5 ms; (h) epoch averages only include what was found, next to the fraction found | Chosen by Claude, not yet reviewed by the owner. Measurements are in the C14 session log. (b) and (d) matter for `msn_olfp` 3 and 7: their volley is a shoulder without a dip, the old value was the edge of the window, and the slope now includes the shoulder |
 
 ## 4. Command reference
 
@@ -134,7 +135,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C9 | Port GIN network tests to new classes | C8e–h | ✅ 2026-12-30 |
 | C9b | Ramp analysis class; step I-V range | C9 | ✅ 2026-12-31 |
 | C13 | Evoked PSC analysis class (owner request) | C8d | ✅ 2026-12-31 |
-| C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ☐ |
+| C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ✅ 2026-12-31 |
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | ☐ |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
@@ -341,7 +342,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - **Known limits:** a pulse before the previous peak cannot be separated; a slow tau cannot be longer than the fit window; filters spread artifacts beyond the window.
 - **Possible follow-ups (not planned):** hand editing, a fit of the average trace, whole-waveform fits.
 
-### C14 — LFP analysis class (owner request 2026-12-31)
+### C14 — LFP analysis class ✅ (owner request 2026-12-31)
 
 **Goal:** implement the empty `analysis/lfp` (key `"lfp"`) for evoked field recordings in slices. Follow C13 for structure: a functions-tier class for one trace, a config, an acquisition and an epoch class.
 
@@ -518,6 +519,19 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C14 ✅
+
+- `functions/lfp/evoked.py::EvokedLFP` replaces the functions that took `self`; `analysis/lfp` (key `lfp`) adds the config, the tables `Pulse Parameters`, `Acq Parameters` and `Epoch Parameters`, plot data and `ExpManager` support. `find_slope_array_sec` is gone.
+- Shared with C13 instead of copied: `analysis/stimulus.py` (stimulus times, grouping by pulse times) and `functions/evoked_trace.py` (pulse indices, baseline noise, artifact line). No evoked PSC result changes.
+- **`msn_olfp`, 300 Hz low-pass:** all 10 field potentials and 8 fiber volleys are at the positions of the old rules (pinned). The other two (3 and 7) were the edge of the search window on the rise of the field potential and are NaN now. Field potentials are 9-29 noise SDs, volleys 4.2-11.
+- **Thresholds:** 1660 pulses that never happened, placed in the real recordings outside the responses: the old rules find a field potential at 33 % (filtered) and 37 % (raw), the new class at 5.7 / 19 % with 3 SDs, 0.8 / 1.1 % with 4 and 0.4 / 0.1 % with 5. With 0.02 mV noise added before the filter, 4 SDs still find every field potential, and 3 SDs find 81 % of the volleys (4 SDs: 57 %).
+- **Slope: the 10-90 % amplitude rule is not less variable than the old sample rule.** Median SD within a recording, 60 repeats with added noise, filtered: 2.5 vs 2.1 µV/ms at 0.01 mV and 4.4 vs 3.7 at 0.02 mV (typical slope 7.5). On unfiltered traces with noise added, 20-35 % of the slopes are NaN. Finding the limits on a smoothed copy (0.5-3 ms) did not help filtered traces, so the rule is as specified. Low-pass filter first; the docstrings say so.
+- Without filtering, noise on the rise is often taken for a volley when there is none (30-50 % on synthetic traces, 1-2.5 % after the filter).
+- The old 49 ms limit of the volley search has no effect with the other default times; it may have been meant as 4.9 ms. Kept as `fiber_volley_window[1]`.
+- **For the owner:** should a volley that is only a shoulder (3 and 7) be reported? That needs another rule, e.g. the flattest point, or setting it by hand (still open in the spec).
+- Offline 740 → **761 passed**, network 42 → **43 passed**, coverage 95.56 %. `ruff check`, `ruff format --check`, `ty check` ✅.
+- Next chunk: **C10**.
 
 ### 2026-12-31 — Out-of-band: BUG-58 ScanImage units ✅
 

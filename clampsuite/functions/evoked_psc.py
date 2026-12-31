@@ -5,6 +5,7 @@ from typing import Any, Literal, TypeAlias
 import numpy as np
 
 from .curve_fit import DExpDecay, SExpDecay
+from .evoked_trace import baseline_and_noise, pulse_indices, remove_artifacts
 from .general import charge_transfer
 
 Direction: TypeAlias = Literal["positive", "negative"]
@@ -246,17 +247,18 @@ class EvokedPSC:
         self.charge_window = charge_window
         self.curve_fit_decay = curve_fit_decay
 
-        self._pulses = self._pulse_indices()
+        self._pulses = pulse_indices(self.pulse_starts, self.s_r_c, self.data.size)
         self._ends = np.r_[self._pulses[1:], self.data.size]
         self._windows = self._peak_windows()
         first = self._pulses[0]
         baseline = self.data[max(first - self._samples(baseline_window), 0) : first]
-        self.baseline = float(np.mean(baseline))
-        # The median ignores spontaneous events in the baseline.
-        deviation = np.abs(baseline - np.median(baseline))
-        self.noise = float(1.4826 * np.median(deviation))
+        self.baseline, self.noise = baseline_and_noise(baseline)
 
-        clean = self._without_artifacts() - self.baseline
+        # The peak windows start after the artifact, inside the trace.
+        clean = remove_artifacts(
+            self.data, self._pulses, self._samples(artifact_window)
+        )
+        clean -= self.baseline
         if direction is None:
             peaks = np.concatenate([clean[start:end] for start, end in self._windows])
             direction = "positive" if peaks.max() > -peaks.min() else "negative"
@@ -299,18 +301,6 @@ class EvokedPSC:
     def _samples(self, ms: float) -> int:
         return int(round(ms * self.s_r_c))
 
-    def _pulse_indices(self) -> np.ndarray:
-        if self.pulse_starts.ndim != 1 or self.pulse_starts.size == 0:
-            raise ValueError("At least one pulse start is needed")
-        pulses = np.round(self.pulse_starts * self.s_r_c).astype(int)
-        if np.any(np.diff(pulses) <= 0):
-            raise ValueError("Pulse starts must increase")
-        if pulses[0] < 2 or pulses[-1] >= self.data.size:
-            raise ValueError(
-                "Pulses must start inside the trace, with a baseline before the first"
-            )
-        return pulses
-
     def _peak_windows(self) -> list[tuple[int, int]]:
         start = self._samples(max(self.peak_window[0], self.artifact_window))
         length = self._samples(self.peak_window[1])
@@ -325,17 +315,6 @@ class EvokedPSC:
                 )
             windows.append(window)
         return windows
-
-    def _without_artifacts(self) -> np.ndarray:
-        trace = self.data.copy()
-        length = self._samples(self.artifact_window)
-        if length > 0:
-            for pulse in self._pulses:
-                # The peak windows start after the artifact, inside the trace.
-                ends = [pulse - 1, pulse + length]
-                index = np.arange(pulse, pulse + length)
-                trace[index] = np.interp(index, ends, trace[ends])
-        return trace
 
     def _fit_start(self, y: np.ndarray, amplitude: float) -> int:
         below = np.flatnonzero(y < _FIT_START * amplitude)

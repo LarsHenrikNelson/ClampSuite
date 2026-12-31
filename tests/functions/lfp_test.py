@@ -1,320 +1,228 @@
-"""functions/lfp tests (C8d).
+"""functions/lfp tests (C14), on responses made of straight lines.
 
-``functions/lfp/evoked.py`` holds the stripped-out computational core of
-the not-yet-implemented LFP analysis class (owner note, C8d): the
-functions are written as ``self``-style mixins over a host object that
-provides ``filtered_array``, ``_pulse_start`` and ``s_r_c``.  A minimal
-harness class stands in for that host.
-
-Synthetic signals mirror the owner's ground truth for slice LFP
-recordings from optogenetic stimulation: a **bimodal** response with the
-low-amplitude fiber volley first and the much larger field response
-second, both negative-going in the filtered trace (positive-going
-responses produce the NaN not-found sentinel).  Noise is seeded
-(``default_rng(42)``) because the field-potential gate compares the
-largest positive excursion against the largest negative one; on a
-perfectly flat zero baseline it degenerates the same way it would
-without noise on real filtered data.
+The fiber volley goes from 1 to 4 ms after the pulse with its peak at 2.5 ms. The
+field potential starts at 5 ms and falls in a straight line to its peak at 11 ms, so
+its slope is its amplitude / 6 ms.
 """
-
-from typing import Any
 
 import numpy as np
 import pytest
 
-from clampsuite.functions.lfp import evoked as lfp_evoked
-
-
-def psc_sexp(x, amplitude, rise_tau, decay_tau, risepower):
-    """Event shape: a rise to a power times an exponential decay."""
-    peak = (decay_tau / rise_tau) ** (rise_tau / (rise_tau - decay_tau))
-    rise = (1 - np.exp(-x / rise_tau)) ** risepower
-    return amplitude / peak * rise * np.exp(-x / decay_tau)
-
+from clampsuite.functions.lfp.evoked import EvokedLFP
+from clampsuite.preprocess.filter import FIRFilter
 
 FS = 10000.0
-S_R_C = FS / 1000
+LOWPASS = FIRFilter(order=301, low_pass=300, low_width=100)
 
 
-class LFPHarness:
-    """Minimal host for the mixin functions (the attributes they touch)."""
-
-    field_potential = lfp_evoked.field_potential
-    find_fiber_volley = lfp_evoked.find_fiber_volley
-    fiber_volley_sec = lfp_evoked.fiber_volley_sec
-    find_slope_array_sec = lfp_evoked.find_slope_array_sec
-    find_slope_start = lfp_evoked.find_slope_start
-    find_slope_array = lfp_evoked.find_slope_array
-
-    def __init__(self, filtered_array, pulse_start=0, s_r_c=S_R_C):
-        self.filtered_array = filtered_array
-        self._pulse_start = pulse_start
-        self.s_r_c = s_r_c
-        # The mixin functions write floats, NaN sentinels, sample indices
-        # or slope arrays onto these attributes; Any mirrors the
-        # duck-typed host object the functions are written against.
-        self.fp_y: Any = None
-        self._fp_x: Any = None
-        self.fv_y: Any = None
-        self._fv_x: Any = None
-        self.max_x: Any = None
-        self.max_y: Any = None
-        self.slope_y: Any = None
-        self._slope_x: Any = None
+def lfp(pulses=((100.0, 0.02, 0.06),), fs=FS, level=0.3, size_ms=250):
+    """Trace with a ``(start, volley, field potential)`` response per pulse."""
+    x = np.arange(int(size_ms * fs / 1000)) / fs * 1000
+    trace = np.full(x.size, float(level))
+    for start, volley, field in pulses:
+        trace -= np.interp(x - start, [1, 2.5, 4], [0, volley, 0])
+        trace -= np.interp(x - start, [5, 11, 30], [0, field, 0])
+    return trace
 
 
-def bimodal_lfp(
-    noise=0.0, fp_center=110, fv_center=30, size=600, invert=True, s_r_c=S_R_C
-):
-    """Fiber-volley dip (small) then field-response dip (large).
-
-    ``psc_sexp`` builds positive bumps, so the dips come from negating
-    the sum (``invert=True``); ``invert=False`` yields the positive-going
-    variant used by the NaN-sentinel tests.  Centers are sample indices;
-    the shapes are built in milliseconds against ``s_r_c``.
-    """
-    sig = np.zeros(size)
-    seg = np.clip(np.arange(size) - fv_center, 0, None)
-    sig += psc_sexp(seg / s_r_c, 1.2, 0.5, 2.0, 0.5)
-    seg = np.clip(np.arange(size) - fp_center, 0, None)
-    sig += psc_sexp(seg / s_r_c, 6.0, 1.5, 12.0, 0.5)
-    if noise:
-        sig = sig + np.random.default_rng(42).normal(0, noise, size)
-    return -sig if invert else sig
+def noise(sd, size, seed, lowpass=False):
+    values = np.random.default_rng(seed).normal(0, sd, size + 1000)
+    return (LOWPASS(values, FS) if lowpass else values)[500 : 500 + size]
 
 
-def test_field_potential_finds_the_larger_negative_deflection():
-    harness = LFPHarness(bimodal_lfp(noise=0.05))
-    harness.field_potential()
-    # The window [4.4, 20) ms contains both dips; the field response
-    # (about -5.9 at sample ~134) dwarfs the fiber volley (-1.2).
-    assert harness.fp_y == pytest.approx(-6.019008, abs=1e-3)
-    assert harness._fp_x == 139
+def measure(trace, starts=(100,), fs=FS, **settings):
+    return EvokedLFP(trace, fs, starts, **settings).analyze()
 
 
-def test_field_potential_is_nan_for_positive_going_responses():
-    harness = LFPHarness(bimodal_lfp(noise=0.05, invert=False))
-    harness.field_potential()
-    assert np.isnan(harness.fp_y)
-    assert np.isnan(harness._fp_x)
+def assert_nothing_found(response):
+    assert response.fp_index == response.fv_index == response.slope_start == -1
+    assert response.fit_start == response.fit_end == -1
+    values = (response.fp_amplitude, response.fv_amplitude, response.slope)
+    assert np.isnan([*values, response.slope_ratio]).all()
 
 
-def test_field_potential_is_nan_on_a_flat_window():
-    harness = LFPHarness(np.zeros(400))
-    harness.field_potential()
-    assert np.isnan(harness.fp_y)
-    assert np.isnan(harness._fp_x)
+@pytest.mark.parametrize("fs", [10000.0, 20000.0])
+@pytest.mark.parametrize("sd", [0.0, 0.0005])
+def test_known_response(fs, sd):
+    trace = lfp(fs=fs)
+    (r,) = measure(trace + noise(sd, trace.size, 1), fs=fs)
+    s_r_c = fs / 1000
+    assert r.fv_index / s_r_c == pytest.approx(102.5, abs=0.2)
+    assert r.fv_amplitude == pytest.approx(-0.02, abs=0.001)
+    assert r.fp_index / s_r_c == pytest.approx(111, abs=0.4)
+    assert r.fp_amplitude == pytest.approx(-0.06, abs=0.0015)
+    assert 104 <= r.slope_start / s_r_c <= 105
+    assert r.slope == pytest.approx(-0.01, rel=0.02)
+    assert r.slope_ratio == pytest.approx(0.5, rel=0.06)
+    # 10 and 90 % of the amplitude, not of the samples from the slope start.
+    assert r.fit_start / s_r_c == pytest.approx(105.6, abs=0.15)
+    assert r.fit_end / s_r_c == pytest.approx(110.4, abs=0.15)
 
 
-def test_find_fiber_volley_locates_the_first_deflection():
-    harness = LFPHarness(bimodal_lfp(noise=0.05))
-    harness.field_potential()
-    harness.find_fiber_volley()
-    # Ground truth: the volley precedes the field response and is much
-    # smaller.
-    assert harness._fv_x < harness._fp_x
-    assert harness._fv_x == pytest.approx(35, abs=1)
-    assert harness.fv_y == pytest.approx(-1.235939, abs=2e-3)
-    assert abs(harness.fv_y) < abs(harness.fp_y) / 4
+def test_slope_line_lies_on_the_trace():
+    trace = lfp()
+    analysis = EvokedLFP(trace, FS, [100])
+    index, line = analysis.slope_line(analysis.analyze()[0])
+    assert index.size > 40
+    assert line == pytest.approx(trace[index])
 
 
-def test_find_fiber_volley_falls_back_to_the_windowed_minimum():
-    # A 2-sample volley dip is too narrow for find_peaks' 0.5 ms width
-    # criterion, which drives the fiber_volley_sec fallback.
-    trace = np.zeros(600)
-    trace[30:32] = 1.2  # narrow volley (a dip after negation)
-    seg = np.clip(np.arange(600) - 110, 0, None)
-    trace += psc_sexp(seg / S_R_C, 6.0, 1.5, 12.0, 0.5)
-    harness = LFPHarness(-trace)
-    harness.field_potential()
-    assert harness._fp_x == pytest.approx(134, abs=2)
-    harness.find_fiber_volley()
-    assert harness.fv_y == pytest.approx(-1.2, abs=0.01)
-    assert harness._fv_x == pytest.approx(30, abs=1)
+def test_slope_starts_at_the_level_after_the_volley():
+    # The volley only recovers to half of its amplitude: the field potential starts
+    # at -0.01 and its slope is 0.05 mV in 6 ms.
+    x = np.arange(2500) / 10 - 100
+    trace = np.interp(x, [1, 2.5, 4, 5, 11, 30], [0, -0.02, -0.01, -0.01, -0.06, 0])
+    (r,) = measure(trace)
+    assert trace[r.slope_start] == pytest.approx(-0.01)
+    assert r.slope == pytest.approx(-0.05 / 6, rel=0.01)
+    assert r.fp_amplitude == pytest.approx(-0.06)
 
 
-def test_find_fiber_volley_nan_sentinel_for_a_missing_field_potential():
-    # Both a NaN and a None _fp_x must produce the sentinel; before the
-    # C8d guard reorder the None case crashed inside np.isnan.
-    for missing in (np.nan, None):
-        harness = LFPHarness(bimodal_lfp(noise=0.05))
-        harness._fp_x = missing
-        harness.find_fiber_volley()
-
-
-def test_fiber_volley_sec_matches_the_find_peaks_path():
-    harness = LFPHarness(bimodal_lfp(noise=0.05))
-    harness._fp_x = 139
-    fv_y, fv_x = harness.fiber_volley_sec()
-    # Window [0.9 ms, fp - 4 ms) excludes the field response and keeps
-    # the volley, so both paths agree on the volley minimum.
-    assert fv_y == pytest.approx(-1.235939, abs=0.02)
-    assert fv_x == pytest.approx(35, abs=3)
-    assert isinstance(fv_x, int)
-
-
-def test_fiber_volley_sec_close_field_potential_branch():
-    # fp at 6 ms (< 7.4 ms) uses the tighter window ending 2 ms before
-    # the field potential.
-    harness = LFPHarness(bimodal_lfp())
-    harness._fp_x = 60
-    fv_y, fv_x = harness.fiber_volley_sec()
-    assert fv_y == pytest.approx(-1.182, abs=0.05)
-    assert fv_x == pytest.approx(33, abs=3)
-
-
-def test_fiber_volley_sec_caps_the_window_at_49_ms():
-    # fp at ~72 ms: the 4 ms-before-fp window would run past the volley
-    # region, so it is capped at pulse + 49 ms.
-    trace = np.zeros(1200)
-    trace[30:32] = 1.2
-    seg = np.clip(np.arange(1200) - 700, 0, None)
-    trace += psc_sexp(seg / S_R_C, 6.0, 1.5, 12.0, 0.5)
-    harness = LFPHarness(-trace)
-    harness._fp_x = 724  # field-response dip at 700 + ~24 samples
-    fv_y, fv_x = harness.fiber_volley_sec()
-    assert fv_y == pytest.approx(-1.2, abs=0.01)
-    assert fv_x == pytest.approx(30, abs=1)
-
-
-def test_fiber_volley_sec_empty_window_returns_the_nan_sentinel():
-    # fp at 2.5 ms leaves the window [0.9, 0.5) ms empty; this used to
-    # crash on the min/argmin reduction and now returns (nan, nan).
-    harness = LFPHarness(bimodal_lfp())
-    harness._fp_x = 25
-    fv_y, fv_x = harness.fiber_volley_sec()
-    assert np.isnan(fv_y)
-    assert np.isnan(fv_x)
-
-
-def test_fiber_volley_sec_threshold_is_sample_rate_independent():
-    # The close-fp threshold used to be a bare ``74`` in samples (7.4 ms
-    # only at 10 kHz).  At 20 kHz a field potential at 6 ms took the far
-    # branch, whose window ended before the volley and missed it; the
-    # 7.4 ms threshold classifies it correctly.
-    s_r_c = FS * 2 / 1000
-    trace = bimodal_lfp(
-        fp_center=int(6.0 * s_r_c), fv_center=int(3.0 * s_r_c), size=1200, s_r_c=s_r_c
+def test_slope_start_without_a_bump_is_one_ms_after_the_volley():
+    # The trace recovers for less than 0.5 ms after the volley.
+    x = np.arange(2500) / 10 - 100
+    trace = np.interp(
+        x, [1, 2, 2.6, 2.7, 11, 30], [0, -0.02, -0.0199, -0.017, -0.06, 0]
     )
-    harness = LFPHarness(trace, s_r_c=s_r_c)
-    harness._fp_x = int(6.0 * s_r_c)
-    fv_y, fv_x = harness.fiber_volley_sec()
-    assert fv_y == pytest.approx(-1.182, abs=0.05)
-    # Volley bottom sits ~0.55 ms (its psc time-to-peak) after the 3 ms
-    # volley onset.
+    (r,) = measure(trace)
+    assert r.fv_index == 1020
+    assert r.slope_start == 1030
+    assert r.slope < 0
 
 
-def test_find_slope_array_sec_normal_path():
-    harness = LFPHarness(bimodal_lfp(noise=0.05))
-    harness.find_slope_array_sec(139)
-    # The volley window runs [0.9 ms, 4.9 ms); max_x is the tallest
-    # excursion between the volley and the field potential.
-    assert harness.max_x == pytest.approx(109, abs=1)
-    assert harness.max_y == pytest.approx(0.049688, abs=5e-3)
-    # Slope arrays are the middle 10-90 % of [max_x, w_end) and stay
-    # aligned sample-for-sample.
-    assert len(harness.slope_y) == len(harness._slope_x) == 24
-    assert harness._slope_x[0] == 112
-    assert harness._slope_x[-1] == 135
-    assert harness.slope_y[0] == pytest.approx(-2.807809, abs=2e-3)
+def test_missing_volley():
+    (r,) = measure(lfp([(100, 0, 0.06)]))
+    assert r.fv_index == -1
+    assert np.isnan([r.fv_amplitude, r.slope_ratio]).all()
+    assert r.fp_amplitude == pytest.approx(-0.06)
+    assert r.slope == pytest.approx(-0.01, rel=0.01)
 
 
-def test_find_slope_array_sec_close_field_potential_branch():
-    # w_end at 6 ms (< 7.4 ms) shortens the volley window to 1.9 ms
-    # before w_end; the volley still anchors w_start.
-    trace = bimodal_lfp()
-    harness = LFPHarness(trace)
-    harness.find_slope_array_sec(60)
-    w_start = int(np.argmin(trace[9:41])) + 9
-    assert harness.max_x == int(np.argmax(trace[w_start:60])) + w_start
-    n = 60 - harness.max_x
-    n_first, n_last = int(n * 0.1), int(n * 0.9)
-    assert len(harness.slope_y) == len(harness._slope_x)
-    assert len(harness.slope_y) == n_last - n_first
-    if n_last - n_first > 0:
-        assert harness._slope_x[0] == harness.max_x + n_first
-        assert np.array_equal(
-            np.asarray(harness.slope_y),
-            trace[harness._slope_x[0] : harness._slope_x[-1] + 1],
-        )
+def test_missing_volley_in_noise_is_rarely_found():
+    clean = lfp([(100, 0, 0.06)])
+    found = [
+        measure(clean + noise(0.01, clean.size, i, True))[0].fv_index >= 0
+        for i in range(50)
+    ]
+    assert np.mean(found) <= 0.06
 
 
-@pytest.mark.parametrize("w_end", [np.nan, None])
-def test_find_slope_array_sec_nan_or_none_w_end_sentinel(w_end):
-    harness = LFPHarness(bimodal_lfp())
-    harness.find_slope_array_sec(w_end)
-    assert np.isnan(harness.max_x)
-    assert np.isnan(harness.max_y)
-    assert harness.slope_y == [np.nan]
-    assert harness._slope_x == [np.nan]
+def test_volley_without_a_field_potential_is_not_a_field_potential():
+    # At 4.4 ms the trace is still recovering from this late volley.
+    x = np.arange(2500) / 10 - 100
+    trace = np.interp(x, [1, 3.5, 7], [0, -0.03, 0])
+    assert_nothing_found(measure(trace)[0])
 
 
-def test_find_slope_array_sec_empty_volley_window_sentinel():
-    # w_end at 2 ms makes the volley window end before it starts; this
-    # used to crash on the argmin reduction and now reports the
-    # not-found sentinel.
-    harness = LFPHarness(bimodal_lfp())
-    harness.find_slope_array_sec(20)
-    assert np.isnan(harness.max_x)
-    assert harness.slope_y == [np.nan]
-    assert harness._slope_x == [np.nan]
+@pytest.mark.parametrize("trace", [np.zeros(2500), -lfp(level=0)])
+def test_flat_and_positive_traces_give_nan(trace):
+    assert_nothing_found(measure(trace)[0])
 
 
-def test_find_slope_array_sec_stays_aligned_at_the_array_end():
-    # x_values used to be built one sample short (arange(size - 1)), so
-    # a w_end at the array end misaligned _slope_x against slope_y.
-    trace = bimodal_lfp()
-    harness = LFPHarness(trace)
-    harness.find_slope_array_sec(trace.size)
-    n = trace.size - harness.max_x
-    assert len(harness.slope_y) == len(harness._slope_x)
-    assert len(harness.slope_y) == int(n * 0.9) - int(n * 0.1)
-    assert harness._slope_x[-1] == harness.max_x + int(n * 0.9) - 1
+def test_response_with_a_larger_positive_deflection_gives_nan():
+    x = np.arange(2500) / 10 - 100
+    trace = np.interp(x, [4, 8, 10, 12, 18], [0, 0.08, 0, -0.05, 0])
+    assert_nothing_found(measure(trace)[0])
 
 
-def test_find_slope_start_picks_the_tallest_bump():
-    harness = LFPHarness(bimodal_lfp(noise=0.05))
-    harness._fv_x = 35
-    harness._fp_x = 139
-    harness.find_slope_start()
-    assert harness.max_x == pytest.approx(109, abs=1)
-    assert harness.max_y == pytest.approx(0.049688, abs=5e-3)
+@pytest.mark.parametrize("lowpass", [False, True])
+def test_noise_only_is_not_a_response(lowpass):
+    found = [
+        measure(noise(0.01, 2500, i, lowpass))[0].fp_index >= 0 for i in range(100)
+    ]
+    assert np.mean(found) <= 0.03
 
 
-def test_find_slope_start_falls_back_one_ms_after_the_volley():
-    # A strictly monotone stretch between the volley and w_end has no
-    # find_peaks candidate -> max_x = fv_x + 1 ms.
-    trace = bimodal_lfp()
-    harness = LFPHarness(trace)
-    harness._fv_x = 35  # inside the volley tail, before its recovery
-    harness._fp_x = 50
-    harness.find_slope_start()
-    assert harness.max_x == 45
-    assert harness.max_y == pytest.approx(trace[45])
+def test_small_responses_in_noise():
+    # Noise of 0.01 mV (0.0025 after the filter) on a third of a usual response.
+    clean = lfp([(100, 0.012, 0.025)])
+    results = [measure(clean + noise(0.01, clean.size, i, True))[0] for i in range(50)]
+    found = [r for r in results if r.fp_index >= 0]
+    assert len(found) >= 47
+    slopes = np.array([r.slope for r in found])
+    assert np.nanmedian(slopes) == pytest.approx(-0.025 / 6, rel=0.2)
+    assert np.mean(np.isnan(slopes)) < 0.05
 
 
-def test_find_slope_array_slices_the_middle_of_the_slope_region():
-    trace = bimodal_lfp(noise=0.05)
-    harness = LFPHarness(trace)
-    harness._fp_x = 139
-    harness.max_x = 109
-    harness.find_slope_array()
-    expected_y = trace[109:140]
-    assert np.array_equal(harness.slope_y, expected_y[3:27])
-    assert np.array_equal(harness._slope_x, np.arange(109, 140)[3:27])
-    assert harness._slope_x[0] == 112
-    assert harness._slope_x[-1] == 135
+def test_thresholds():
+    trace = lfp() + noise(0.002, 2500, 3)
+    (r,) = measure(trace, fiber_volley_threshold=20)
+    assert r.fv_index == -1 and r.fp_index >= 0
+    assert_nothing_found(measure(trace, field_potential_threshold=50)[0])
 
 
-def test_full_mixin_flow_on_a_bimodal_response():
-    harness = LFPHarness(bimodal_lfp(noise=0.05))
-    harness.field_potential()
-    harness.find_fiber_volley()
-    harness.find_slope_start()
-    harness.find_slope_array()
-    assert np.isfinite(harness.fp_y) and np.isfinite(harness.fv_y)
-    # Volley first, then the slope start, then the field response.
-    assert harness._fv_x < harness.max_x < harness._fp_x
-    assert len(harness.slope_y) == len(harness._slope_x)
-    assert harness._slope_x[0] >= harness.max_x
-    assert harness._slope_x[-1] <= harness._fp_x
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_artifact(sign):
+    clean = lfp()
+    trace = clean.copy()
+    trace[1000:1005] += sign * np.array([5, 3, -2, 1, 0.5])
+    (expected,) = measure(clean)
+    (r,) = measure(trace)
+    assert r == expected
+
+
+def test_several_pulses():
+    pulses = ((60, 0.02, 0.06), (110, 0.02, 0.03), (160, 0, 0), (210, 0.02, 0.09))
+    results = measure(lfp(pulses), [60, 110, 160, 210])
+    assert [r.pulse_index for r in results] == [600, 1100, 1600, 2100]
+    fields = [r.fp_amplitude for r in results]
+    assert fields == pytest.approx([-0.06, -0.03, np.nan, -0.09], nan_ok=True)
+    slopes = [r.slope for r in results]
+    assert slopes == pytest.approx([-0.01, -0.005, np.nan, -0.015], 1e-2, nan_ok=True)
+    assert_nothing_found(results[2])
+
+
+def test_a_pulse_with_no_room_for_a_response_gives_nan():
+    # 3 ms to the next pulse, and 2 ms to the end of the trace.
+    trace = lfp([(103, 0.02, 0.06)])
+    results = measure(trace, [100, 103, 248])
+    assert_nothing_found(results[0])
+    assert results[1].fp_amplitude == pytest.approx(-0.06)
+    assert_nothing_found(results[2])
+
+
+def test_early_field_potential_uses_the_shorter_gap():
+    # The peak is at 6 ms: with a gap of 4 ms the search ends before the volley.
+    x = np.arange(2500) / 10 - 100
+    trace = np.interp(x, [1, 3, 4, 6, 20], [0, -0.02, 0, -0.06, 0])
+    (r,) = measure(trace)
+    assert r.fp_index == 1060
+    assert r.fv_index == 1030
+    (r,) = measure(trace, early_fiber_volley_gap=4)
+    assert r.fv_index == -1
+
+
+def test_narrow_volley_is_the_minimum_of_its_window():
+    trace = lfp([(100, 0, 0.06)], level=0)
+    trace[1030:1032] = [-0.02, -0.019]
+    (r,) = measure(trace)
+    assert r.fv_index == 1030
+
+
+def test_slope_with_too_few_samples_is_nan():
+    x = np.arange(2500) / 10 - 100
+    trace = np.interp(x, [9.8, 10, 20], [0, -0.06, 0])
+    (r,) = measure(trace)
+    assert r.fp_amplitude == pytest.approx(-0.06)
+    assert np.isnan(r.slope)
+
+
+@pytest.mark.parametrize("name", ["field_potential_window", "fiber_volley_window"])
+@pytest.mark.parametrize("window", [(5, 5), (-1, 5)])
+def test_wrong_windows_raise(name, window):
+    with pytest.raises(ValueError, match="window must"):
+        EvokedLFP(lfp(), FS, [100], **{name: window})
+
+
+@pytest.mark.parametrize(
+    ("starts", "message"),
+    [
+        ([], "At least one"),
+        ([100, 100], "must increase"),
+        ([0], "inside the trace"),
+        ([300], "inside the trace"),
+    ],
+)
+def test_wrong_pulses_raise(starts, message):
+    with pytest.raises(ValueError, match=message):
+        EvokedLFP(lfp(), FS, starts)
