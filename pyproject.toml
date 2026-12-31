@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "clampsuite"
-description = "Slice electrophysiology analysis package for analyzing mEPSCs, o/eEPSCs and current clamp data."
+description = "Slice electrophysiology analysis package for current clamp, spontaneous and evoked PSC, and LFP data."
 readme = "README.md"
 authors = [{ name = "Lars Henrik Nelson", email = "larshnelson@protonmail.com" }]
 dynamic = ["version"]
@@ -17,7 +17,7 @@ dependencies = [
     "scipy>=1.9.1",
 ]
 requires-python = ">=3.11"
-license = {file = "LICENSE"}
+license-files = ["LICENSE"]
 
 [project.optional-dependencies]
 plotting = [
@@ -34,17 +34,13 @@ Documentation = "https://clampsuite.readthedocs.io/"
 [tool.setuptools.dynamic]
 version = {attr = "clampsuite.__version__"}
 
-[tool.setuptools.packages]
-find = {}
+[tool.setuptools.packages.find]
+# Without this, tests and docs are installed as top-level packages.
+include = ["clampsuite*"]
 
-[tool.ty.src]
-exclude = [
-    # Demo scripts still showing the pre-registry ExpManager API (BUG-12);
-    # rewritten to the Registry API and re-included at C10. matplotlib is only
-    # a `plotting` extra, so its import cannot resolve in the dev env anyway.
-    "script_example.py",
-    "script_example.ipynb",
-]
+[tool.ty.analysis]
+# Only the example scripts plot; matplotlib is in the `plotting` extra.
+allowed-unresolved-imports = ["matplotlib.**"]
 
 [dependency-groups]
 dev = [
