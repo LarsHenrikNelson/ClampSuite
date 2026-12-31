@@ -13,15 +13,15 @@
 | Item | Value |
 |---|---|
 | Package | `clampsuite` (repo: ClampSuite) |
-| Version | `0.1.0` in `clampsuite/__init__.py` (PyPI latest is **0.0.4** — 0.1.0 never published, no collision; README/CHANGELOG still stale — CHUNK-10; versioning decision 2026-12-01) |
+| Version | `0.1.0` in `clampsuite/__init__.py` (single source; `docs/source/conf.py` reads it. PyPI latest is **0.0.4**; versioning decision 2026-12-01) |
 | Architecture | 3 tiers: `functions/` (pure computation) → class tier (`loader/`, `preprocess/`, `analysis/`, `manager/`, `output/`). The GUI is a separate package, `clampsuitegui` (`../clampsuitegui`, since C9a) |
 | Registries | `AnalysisRegistry` (`clampsuite/analysis/registry.py`), `PreprocessorRegistry` (`clampsuite/preprocess/base.py`) — dataclass-config driven, keys like `"current_clamp"`, `"chirp"` |
 | Loaders | `ScanImageLoader` (.mat), `JSONLoader` (.json), `ABFLoader` (.abf via neo) |
 | Data container | `AcquisitionData` + `PulseSegment` (`clampsuite/loader/acquisition_data.py`) |
 | Toolchain | **uv only** (`uv run ...`); `pyproject.toml` is the single source of truth |
-| Python | `>=3.11` (dev env 3.14.1); numpy pinned `<2.4` |
+| Python | `>=3.11`, CI 3.11-3.15 (dev env 3.14.1); numpy `<3` |
 | Test data | Committed ABF fixtures in `tests/data/abf/` and legacy JSON in `tests/data/json/` (offline); ScanImage and `CS_JSON` corpora from GIN (marker `network`; `CS_JSON/msn_current_clamp`, `CS_JSON/msn_epsc`) |
-| Branches | `dev_ref` = ACTIVE dev. `develop` (+95 vs main, 190 behind dev_ref) and `dev_alt` are STALE — removed in CHUNK-10 |
+| Branches | `dev_ref` = ACTIVE dev. `develop` (+95 vs main, 190 behind dev_ref) and `dev_alt` are STALE — no commits that `dev_ref` lacks; the owner deletes them at the release (C10) |
 
 **Recorded baseline (2026-11-30, pre-CHUNK-0):** `pytest -m "not network"` →
 **6 collection errors · 1 failure · 11 passed**. Suite is broken until CHUNK-1.
@@ -92,6 +92,7 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | C9b details: (a) every value in the ramp epoch table comes from the first spiking ramp of each cycle, or from all ramps when none spikes; (b) with only one of `iv_start`/`iv_end` set, the other side is open; (c) a tau at the limit of the fit window is NaN; (d) epoch classes skip acquisitions they do not accept, also when used without `ExpManager` | Chosen by Claude, not yet reviewed by the owner. (a) keeps speed, tau and lag next to the rheobase they belong to; on the ABF ramp fixture this makes the epoch tau NaN, because a rebound spike follows that ramp |
 | 2026-12-31 | LFP analysis is chunk **C14**, before the v0.1.0 tag | Owner asked to plan it. Until then `lfp` is registered but cannot run, and a release should not contain an empty analysis |
 | 2026-12-31 | C14 details: (a) thresholds are 4 noise SDs for the field potential and 3 for the fiber volley; (b) a minimum on the edge of its search window is not a response; (c) dips closer to the field potential than the fiber volley gap are not a volley; (d) without a volley the slope starts at the highest point before the field potential, and slope / volley is NaN; (e) amplitudes and slopes keep the sign of the trace (negative), unlike C13; (f) later pulses are measured from the baseline before the first pulse, without subtracting the earlier response; (g) `artifact_window` is 0.5 ms; (h) epoch averages only include what was found, next to the fraction found | Chosen by Claude, not yet reviewed by the owner. Measurements are in the C14 session log. (b) does not hold for the end of the fiber volley window, see the next row |
+| 2026-12-31 | C10: numpy `<2.4` is lifted to `<3` and Python 3.15 is in CI; the old GUI pages in the docs stay, with a notice; the README says that `clampsuitegui` is being rebuilt; the owner does the push, merge, branch deletion and tag | Owner decisions during C10 |
 | 2026-12-31 | LFP: when the minimum of the fiber volley window is at its end, the volley is the **mean of the window**, placed at its middle, if that is above the noise threshold. `Fiber Volley Is Mean` marks these | Owner: recordings are low-pass filtered at about 300 Hz, so the volley is often only a shoulder; the windows were made for this and reaching the end is fine. Consequence: a field potential with no volley at all can get a small one |
 
 ## 4. Command reference
@@ -137,7 +138,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C9b | Ramp analysis class; step I-V range | C9 | ✅ 2026-12-31 |
 | C13 | Evoked PSC analysis class (owner request) | C8d | ✅ 2026-12-31 |
 | C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ✅ 2026-12-31 |
-| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | ☐ |
+| C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | 🔄 all work on `dev_ref` done 2026-12-31; owner: push, merge, tag (steps in §6) |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
 | C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
@@ -389,6 +390,14 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - Packaging sanity: `uv build`; install the wheel in a fresh venv; run the offline suite against it.
 **Done when:** green CI on `main` with tag `v0.1.0`.
 
+**Left for the owner (2026-12-31).** Everything above is done on `dev_ref` except the branches and the tag. `main` fast-forwards to `dev_ref`.
+1. `git push origin dev_ref`, wait for green CI.
+2. `git switch main`, `git merge --ff-only dev_ref`, `git push origin main`, wait for green CI.
+3. `git tag -a v0.1.0 -m "ClampSuite 0.1.0"`, `git push origin v0.1.0`.
+4. `git branch -d develop dev_alt`, `git push origin --delete develop dev_alt`, `git switch dev_ref`.
+5. Read the Docs: activate `stable` (404 on 2026-12-31) and remove `develop`; the version switcher links to `stable`.
+6. Set C10 to ✅. Not part of C10: a PyPI upload. After it, change the install commands in `README.md` and `installation.rst` to `clampsuite`.
+
 ### C11a–C11c — PSC decay fitting (staged; design review 2026-12-17)
 
 **Context (state after C8g):** `PostsynapticEvent.curve_fit_decay` (`functions/mspsc/event.py`) fits `SExpDecay`/`DExpDecay` to the **raw** trace from the peak to `min(5·est_tau, next event's baseline)` — the first event is never bounded (the `index > 0` condition in `analysis/postsynaptic/acq.py`). The fit has no starting guess (scipy all-ones p0 → 1 ms τ), a free offset that trades off with τ on short windows, no quality signal (`compute_model_metrics` unused), and every event is fitted in isolation, so a stacked event's baseline/amplitude/rise/decay sit on the previous event's tail. Event windows start at the deconvolution's leading side-lobe (~5 ms before onset), so window-start-aligned averages are misaligned. Validate every stage on synthetic traces with known τ (isolated events **and** stacked pairs at varied spacings, inward and outward) and then on one owner recording.
@@ -454,9 +463,9 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-07 | `clampsuite/preprocess/filter.py` | `EWMAFilter` defines `ewma_filter` but no `__call__`; `SavgolFilter` ignores its `mode`/`deriv`/`delta` fields; `FIRFilter` zero/branch naming needs verification | C3 |
 | BUG-08 | `clampsuite/loader/acquisition_data.py::get_baseline` | `np.full(baseline, data)` wrong; `baseline` unbound when no Detrend preprocessor in path | C3 |
 | BUG-09 | `.github/workflows/*` | `ruff --exit-zero` (never fails); `ref: develop` pinned to stale branch; dev_ref never tested; no mypy; matrix stops at 3.12 | C7 |
-| BUG-10 | version strings | `__init__.py` 0.1.0 vs CHANGELOG 0.0.5 vs README v0.0.4 vs `conf.py` `release` assigned twice (0.0.4→0.0.5) | C10 |
+| BUG-10 | version strings | **Fixed 2026-12-31.** `__init__.py` 0.1.0 vs CHANGELOG 0.0.5 vs README v0.0.4 vs `conf.py` `release` assigned twice (0.0.4→0.0.5) | C10 |
 | BUG-11 | dep specs | `requirements.txt` missing `neo`/`KDEpy`; `env.yml` PyQt5-era; `requirements_dev.txt` black/tox unconfigured; 5 overlapping env definitions | C0 |
-| BUG-12 | `script_example.py` (root) | Demonstrates old ExpManager API (`create_exp`, `analyze_exp`...) | C10 |
+| BUG-12 | `script_example.py` (root) | **Fixed 2026-12-31.** Demonstrates old ExpManager API (`create_exp`, `analyze_exp`...) | C10 |
 | BUG-13 | branches | `develop` 95 ahead of main but 190 behind dev_ref; `dev_alt` stale | C10 |
 | BUG-14 | `analysis/current_clamp/acq.py` | Unused import of `fontTools.misc.bezierTools.curveCurveIntersections`; package only imported by luck via matplotlib's transitive fontTools. Import removed; no dep added | C0 |
 | BUG-15 | `functions/mspsc/create_events.py::create_events` | Read a nonexistent `_analysis_variables["event_index"]` key (stale from the MiniEvent rename) → `KeyError` swallowed by a blanket `except Exception` → the function **always returned `[]`**; the dedup/NaN guard used `or` (always true, so it neither deduplicated nor filtered NaN); `event_criteria`/`curve_fit_type` params accepted but never used (no screening, no fitting, despite the docstring). Zero callers — `analysis/postsynaptic/acq.py` inlines a corrected copy and only reuses `EventCriteria`/`check_event` | C8b (repaired, then the function removed per owner decision — see decision log 2026-12-01) |
@@ -516,10 +525,22 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-60 | `analysis/current_clamp/acq.py` | **Fixed 2026-12-31 (C9b).** The pulse window was read before the first preprocessing run, so with a `Resample` preprocessor in `ExpManager` it stayed at the old sampling rate: 1000-5000 instead of 2000-10000 with `BSpline(order=2)`. It is now read after the trace is computed | C9b |
 | BUG-61 | `functions/curve_fit/iv_curve.py::fit_iv` | **Fixed 2026-12-31 (C9b).** Crashed when all currents were the same (scipy raises). Rare before; with `iv_end=0` two cycles with 0 pA as the only current at or below 0 are enough. The resistance is NaN now, and the intercept is the mean voltage when the current is 0 pA (owner's suggestion). statsmodels does not raise, but its pseudo-inverse gives an arbitrary slope (1300 MΩ for three sweeps at −50 pA) | C9b |
 | BUG-62 | `analysis/current_clamp/acq.py::analyze` | **Fixed 2026-12-31.** Analyzing an acquisition again (`ExpManager.analyze_acquisition` with other settings) kept the old `rebound_spike`, `sag_fit` and `mem_tau_fit` when the new run found none. A new `analyze()` of everything was not affected. Results are now reset first | — |
+| BUG-63 | `pyproject.toml` | **Fixed 2026-12-31.** `packages.find` had no limits, so the wheel installed `tests` and `docs` as top-level packages. Only `clampsuite*` is included now | C10 |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C10 🔄 (work on `dev_ref` done; push, merge and tag left to the owner)
+
+- **Dependencies:** numpy `<3`. The lock moved to numpy 2.6.0 (2.4.6 on Python 3.11), scipy 1.18.1, pandas 3.1.2, neo 0.14.6, quantities 0.17.0, ty 1.5.0. `neo>=0.14.6` is a floor: older versions allow quantities 0.16.2, which cannot be imported with the new numpy. No result changes.
+- ty misreads the stubs of numpy 2.5 and later (`x.argmax()`, `int64 - int`). Solved with `np.argmax(x)` and `int(...)`, not with ignores.
+- **Packaging:** BUG-63 fixed; `license-files` instead of the deprecated table; `MANIFEST.in` removed (it only listed a logo that moved to the GUI). The wheel passes the offline suite in fresh Python 3.12 and 3.13 environments, outside the repository.
+- **Docs:** new `modules/evoked_psc.rst` and `modules/lfp.rst` replace `oepsc_analysis.rst` and its screenshots. Notice on the other GUI pages. `script_example` is rewritten, type-checked again and shown under "Script usage"; the notebook has the same cells. `CHANGELOG.md` and `README.md` rewritten. The docs build with `-W`; the examples in the new pages, the README and the script ran on the GIN files.
+- Offline **763 passed** on Python 3.11, 3.14 and 3.15, network **43 passed**, coverage 96 %. `ruff check`, `ruff format --check`, `ty check` ✅. CI has not run yet.
+- Tip: `uv run --with pytest-xdist pytest -n 4` with `OPENBLAS_NUM_THREADS=1`. Without the variable, parallel runs are several times slower.
+- Not done: `mini_methods.rst` has example code with removed functions (`filtering_functions`, `plot_acq_y`), and `current_clamp_methods.rst` predates the new analysis. The `data` extra (`h5py`) is not used by any code. The metadata has no license name any more (0.0.4 said "GPLv3"); the owner has to choose between `GPL-3.0-only` and `GPL-3.0-or-later`.
+- Next chunk after the release: **C11a**.
 
 ### 2026-12-31 — C14 follow-up: fiber volleys without a dip ✅
 
