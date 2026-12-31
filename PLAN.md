@@ -99,6 +99,7 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | Docs stay on Sphinx, with the Shibuya theme, MyST-NB (pages are notebooks that run in the build) and GitHub Pages instead of Read the Docs. Old GUI pages are deleted. Supersedes the 2026-11-30 deferral and the C10 decision to keep the GUI pages | Owner: readers are other labs, plots must come from code on the page, and an API section is wanted. Jupyter Book 2 (used by the handbook) cannot generate an API reference. Shibuya, PyData and Furo were compared on a sample site |
 | 2026-12-31 | The docs explain the methods of ClampSuite themselves. The [Patch Clamp Handbook](https://larshenriknelson.github.io/PatchClampHandbook/) is further reading only | Owner: the handbook is a general manual, independent of any analysis package |
 | 2026-12-31 | `write_atf` pads the start and the end of the stimulus (C17) | Owner, confirmed with a model cell: the first and last 1/64 of the sweep are at the holding level (C17). Reverses the padding change of `6caa4f6` |
+| 2026-12-31 | Chirp: the impedance is averaged over neighboring frequencies with a 2 Hz Hann window (`smooth_hz`), after subtracting the mean of the whole trace. Q, resonance frequency and peak are reported per sweep, and per epoch from the pooled spectra of the accepted sweeps | Owner, after the comparison in the C17 log entry. Known cost: sharp resonances read too low (Q 3.2 gives 3.0 to 3.1; 2.0 with a width of 2.5 Hz gives 1.8). The reference of Q stays the lowest frequency above `f0` |
 
 ## 4. Command reference
 
@@ -145,7 +146,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ✅ 2026-12-31 |
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | 🔄 all work on `dev_ref` done 2026-12-31; owner: push, merge, tag (steps in §6) |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
-| C17 | Chirp and ATF writer fixes (BUG-64 to BUG-68), **next session** | C8f | ☐ |
+| C17 | Chirp and ATF writer fixes (BUG-64 to BUG-69) | C8f | ✅ 2026-12-31 |
 | C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | ☐ |
 | C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a | ☐ |
 | C15c | Docs: LFP, loose patch and chirp examples and methods | C15a, C17 | ☐ |
@@ -436,7 +437,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - `CurveFitBase` assumes a fixed parameter namedtuple per model, so a fit with a variable number of events needs either a separate multi-event fitter returning arrays or a per-cluster model — decide before starting.
 **Done when:** same gates; cluster fits recover generator parameters on synthetic clusters and beat C11b on them.
 
-### C17 — Chirp fixes (owner request 2026-12-31; before the docs)
+### C17 — Chirp fixes ✅ (owner request 2026-12-31; before the docs)
 
 **Goal:** chirp results that can be trusted on real recordings. Fixes BUG-64 to BUG-68.
 
@@ -651,15 +652,41 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-61 | `functions/curve_fit/iv_curve.py::fit_iv` | **Fixed 2026-12-31 (C9b).** Crashed when all currents were the same (scipy raises). Rare before; with `iv_end=0` two cycles with 0 pA as the only current at or below 0 are enough. The resistance is NaN now, and the intercept is the mean voltage when the current is 0 pA (owner's suggestion). statsmodels does not raise, but its pseudo-inverse gives an arbitrary slope (1300 MΩ for three sweeps at −50 pA) | C9b |
 | BUG-62 | `analysis/current_clamp/acq.py::analyze` | **Fixed 2026-12-31.** Analyzing an acquisition again (`ExpManager.analyze_acquisition` with other settings) kept the old `rebound_spike`, `sag_fit` and `mem_tau_fit` when the new run found none. A new `analyze()` of everything was not affected. Results are now reset first | — |
 | BUG-63 | `pyproject.toml` | **Fixed 2026-12-31.** `packages.find` had no limits, so the wheel installed `tests` and `docs` as top-level packages. Only `clampsuite*` is included now | C10 |
-| BUG-64 | `analysis/chirp/acq.py::_chirp_for_acq` | The stimulus column is chosen by acquisition number, which counts on over files. With two 3-sweep ABF files loaded, sweeps 4 to 6 raise `Acquisition 4 has no matching chirp column (chirp has 3 columns)`. Workaround: pass one column | C17 (open) |
-| BUG-65 | `analysis/chirp/acq.py::z_complex` | The resting voltage is not subtracted, and the FFT pads with zeros to a fast length, so the trace gets a step of about −70 mV. It depends on the length: 200 000 samples need no padding, 190 000 do. Cutting off the 1 s of zeros before the chirp raises the peak impedance by 6 to 26 % on the 6 GIN sweeps; with the baseline subtracted the mean from 1 to 5 Hz is the same again (134 and 134 MΩ, 97 and 97 MΩ) | C17 (open) |
-| BUG-66 | `analysis/chirp/acq.py::analyze` | Q, resonance frequency and peak impedance come from single frequency points without smoothing: `z.max() / z[0]`. Peak 177 MΩ where the mean from 1 to 5 Hz is 134. With the baseline subtracted, cutting off the zeros still moves Q, e.g. from 1.08 to 1.46 (`2026_06_24_0008`, first sweep) | C17 (open) |
-| BUG-67 | `loader/neo_loader.py::pulse_from_epoch` | Pulses are read from the epoch table even when the waveform came from a stimulus file (`nWaveformSource == 2`). The GIN chirp files get a −150 pA step from 300 to 1000 ms, but the voltage does not change there (about 18 mV expected) | C17 (open) |
-| BUG-68 | `output/write_to_atf.py::write_atf` | Only the end is padded (to a multiple of 64 samples). The original writer (`046bb44`) added 1/64 of the data length at both ends; `6caa4f6` (2026-11-04) removed it as arbitrary. Clampex holds the first and last 1/64 of the sweep, so a stimulus without padding loses its start: 125 ms of an 8 s sweep. Its last value also stays on after the end of the file (measured, see C17) | C17 (open) |
+| BUG-64 | `analysis/chirp/acq.py::_chirp_for_acq` | **Fixed 2026-12-31 (C17).** The stimulus column is chosen by acquisition number, which counts on over files. With two 3-sweep ABF files loaded, sweeps 4 to 6 raise `Acquisition 4 has no matching chirp column (chirp has 3 columns)`. Workaround: pass one column | C17 |
+| BUG-65 | `analysis/chirp/acq.py::z_complex` | **Fixed 2026-12-31 (C17).** The resting voltage is not subtracted, and the FFT pads with zeros to a fast length, so the trace gets a step of about −70 mV. It depends on the length: 200 000 samples need no padding, 190 000 do. Cutting off the 1 s of zeros before the chirp raises the peak impedance by 6 to 26 % on the 6 GIN sweeps; with the baseline subtracted the mean from 1 to 5 Hz is the same again (134 and 134 MΩ, 97 and 97 MΩ) | C17 |
+| BUG-66 | `analysis/chirp/acq.py::analyze` | **Fixed 2026-12-31 (C17).** Q, resonance frequency and peak impedance come from single frequency points without smoothing: `z.max() / z[0]`. Peak 177 MΩ where the mean from 1 to 5 Hz is 134. With the baseline subtracted, cutting off the zeros still moves Q, e.g. from 1.08 to 1.46 (`2026_06_24_0008`, first sweep) | C17 |
+| BUG-67 | `loader/neo_loader.py::pulse_from_epoch` | **Fixed 2026-12-31 (C17).** Pulses are read from the epoch table even when the waveform came from a stimulus file (`nWaveformSource == 2`). The GIN chirp files get a −150 pA step from 300 to 1000 ms, but the voltage does not change there (about 18 mV expected) | C17 |
+| BUG-68 | `output/write_to_atf.py::write_atf` | **Fixed 2026-12-31 (C17).** Only the end is padded (to a multiple of 64 samples). The original writer (`046bb44`) added 1/64 of the data length at both ends; `6caa4f6` (2026-11-04) removed it as arbitrary. Clampex holds the first and last 1/64 of the sweep, so a stimulus without padding loses its start: 125 ms of an 8 s sweep. Its last value also stays on after the end of the file (measured, see C17) | C17 |
+| BUG-69 | `analysis/chirp/acq.py::z_complex` | **Fixed 2026-12-31 (C17).** With a `Resample` preprocessor the recording was resampled but the chirp was not, so sample numbers no longer matched and the impedance was wrong without a message. The chirp is now interpolated to the new rate | C17 |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C17 ✅
+
+- **BUG-64:** ABF acquisitions have two new fields, `sweep` (from 0) and `n_sweeps`; `sweep` chooses the column. `pulse_pattern` is not used for this: in ScanImage files and the JSON files made from them it is the number of a pulse in the pulse library. Those have `sweep=None` and still use the acquisition number.
+- **BUG-65, 66:** mean of the whole trace subtracted (the time before the chirp was equally good or worse), 2 Hz Hann average of cross and power spectra. New `Epoch Frequency` table; `Epoch Parameters` comes from the pooled spectra, not from the mean of the sweeps.
+- **BUG-67:** no segments from the epoch table with `nWaveformSource == 2`. `acq_type` is now `other` for these files. `accepts()` only looks for ramps, so an old ramp in the table can no longer send a chirp to the ramp analysis. The current clamp analysis still accepts chirp files, as it does every file without an epoch table.
+- **BUG-68:** `write_atf(..., sweep_samples=None)`. The file is as long as the sweep, data starts at `ceil(S / 64)`. Without a length: `64 * ceil(n / 62)`. This keeps multiples of 64 only for the default, because no other file length was tested in Clampex.
+- **BUG-69** found and fixed: resampled recordings.
+- **Checks of an `.atf` path:** other sampling rate, recording shorter than the chirp (zeros at the end of the file do not count), fewer sweeps than columns. The GIN files give no warning. Changed from the spec: the rate is the mean step after the time column starts to rise, not the median step, because rounded time stamps give steps of 0 and twice the real step. "The same columns" allows 0.1 % of the peak, because the columns of the GIN file differ by rounding (0.0001 pA).
+- **Comparison, 6 GIN sweeps, 0.5-18 Hz.** Largest change of Q when up to 1 s of zeros is cut off, and a synthetic cell (true Q 1.56, pink noise of 0.4 mV, 60 runs):
+
+  | Method (mean subtracted) | Change of Q | Synthetic Q |
+  |---|---|---|
+  | none | 75 % | 1.96 ± 1.03 |
+  | Hann 0.5 Hz | 21 % | 1.69 ± 0.29 |
+  | Hann 1 Hz | 12 % | 1.62 ± 0.19 |
+  | **Hann 2 Hz** | 1.8 % | 1.58 ± 0.15 |
+  | Welch 2 s | 1.3 % | 1.61 ± 0.17 |
+  | Welch 4 s | 22 % | 1.65 ± 0.22 |
+
+- **Tolerance in the network test:** 3 % for Q and 1.5 % for the peak impedance, above the largest changes measured (1.8 % and 0.7 %).
+- **GIN results (0.5-18 Hz):** `0003` Q 1.10, 1.00, 1.07, pooled 1.05, peak 149 MΩ; `0008` Q 1.06, 1.05, 1.04, pooled 1.05, peak 108 MΩ. No clear resonance in either cell.
+- **For the chirp docs (C15c):** use `f0` of 0.5 Hz, not 0 (the reference is then drift and noise: Q 1.32, 1.00, 1.18 for `0003`). Files loaded together are one epoch, so the pooled curve of two cells is a mixture: load one cell at a time.
+- Offline 763 → **785 passed**, network 43 → **44 passed**, coverage 96 %; `ruff check`, `ruff format --check`, `ty check` ✅.
+- Next chunk: **C15a**.
 
 ### 2026-12-31 — PLAN amendment: C17 (chirp fixes) added, C15 split into C15a–C15e (no chunk executed)
 

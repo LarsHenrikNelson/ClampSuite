@@ -1,11 +1,12 @@
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from ...loader.acquisition_data import AcquisitionData
 from ..base import BaseConfig, BaseEpochAnalysis
 from ..registry import register_epoch, register_epoch_config
-from .acq import ChirpAcquisition, ChirpAcquisitionConfig
+from .acq import ChirpAcquisition, ChirpAcquisitionConfig, impedance, resonance
 
 
 @register_epoch_config
@@ -40,6 +41,11 @@ class ChirpEpoch(BaseEpochAnalysis[ChirpConfig]):
     summary statistics across all acquisitions in that protocol,
     including frequency response and impedance.
 
+    The epoch values are not the means of the acquisitions. The spectra of the accepted
+    acquisitions are averaged and give one impedance curve, from which Q, resonance
+    frequency and peak impedance are read. Noise raises the maximum of a curve, so the
+    mean of single Q values is too high.
+
     Attributes:
         config: Configuration for acquisition- and epoch-level
             analysis parameters.
@@ -71,8 +77,33 @@ class ChirpEpoch(BaseEpochAnalysis[ChirpConfig]):
             temp = ChirpAcquisition(acq_data=value)
             self._acquisitions[key] = temp
 
+    def pooled_z(self) -> tuple[np.ndarray, np.ndarray]:
+        """Impedance magnitude of the accepted acquisitions together.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: Frequencies (Hz) and ``|Z|`` (MOhm) inside
+            the ``f0``-``f1`` band of the epoch's config.
+        """
+        spectra = [
+            acq.spectra()
+            for acq in self.accepted_acquisitions().values()
+            if isinstance(acq, ChirpAcquisition)
+        ]
+        if not spectra:
+            raise ValueError("No accepted acquisitions.")
+        freqs = spectra[0][0]
+        # Acquisitions of another length have other frequencies.
+        cross = sum(np.interp(freqs, f, c) for f, c, _ in spectra)
+        power = sum(np.interp(freqs, f, p) for f, _, p in spectra)
+        config = self.config.acquisition_config
+        freqs, z = impedance(
+            freqs, np.asarray(cross), np.asarray(power), config.f0, config.f1
+        )
+        return freqs, np.abs(z)
+
     def _build_tables(self) -> None:
-        """Builds ``Acq Parameters``, ``Frequency`` and ``Epoch Parameters``."""
+        """Builds ``Acq Parameters``, ``Frequency``, ``Epoch Frequency`` and
+        ``Epoch Parameters``. The epoch tables come from :meth:`pooled_z`."""
         acq_params = []
         frequency_params = []
         for value in self.accepted_acquisitions().values():
@@ -81,6 +112,8 @@ class ChirpEpoch(BaseEpochAnalysis[ChirpConfig]):
             frequency_params.append(pd.DataFrame(frequency_data))
         self.df_dict["Acq Parameters"] = pd.DataFrame(acq_params)
         self.df_dict["Frequency"] = pd.concat(frequency_params)
-        self.df_dict["Epoch Parameters"] = (
-            self.df_dict["Acq Parameters"].mean().to_frame().T
+        freqs, z = self.pooled_z()
+        self.df_dict["Epoch Frequency"] = pd.DataFrame(
+            {"frequency_hz": freqs, "impedance_MOhm": z}
         )
+        self.df_dict["Epoch Parameters"] = pd.DataFrame([resonance(freqs, z)])

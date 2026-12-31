@@ -16,6 +16,7 @@ SCANIMAGE_DATA_URL = (
 CSJSON_DATA_URL = (
     "https://gin.g-node.org/LarsHenrikNelson/ClampSuite/raw/master/CS_JSON"
 )
+ABF_DATA_URL = "https://gin.g-node.org/LarsHenrikNelson/ClampSuite/raw/master/ABF"
 URLS = {
     "interneuron_current_clamp": ([281, 332], "AD0_"),
     "msn_current_clamp": ([1, 56], "AD0_"),
@@ -32,6 +33,13 @@ URLS = {
 MSN_EPSC_EXTRA_FILES = ["2024_03_07_2.yaml", "2024_03_07_2.xlsx"]
 # Results of the old analysis (0.0.5) of all 56 msn_current_clamp recordings.
 MSN_CURRENT_CLAMP_EXTRA_FILES = ["msn_current_clamp.xlsx"]
+
+# Two recordings of 3 sweeps and the stimulus file that was played.
+CHIRP_FILES = [
+    "2026_06_24_0003.abf",
+    "2026_06_24_0008.abf",
+    "chirp_0hz_20hz_20s_25pa.atf",
+]
 
 
 def download_url(url: str, destination: Path, retries: int = 3, timeout: float = 30.0):

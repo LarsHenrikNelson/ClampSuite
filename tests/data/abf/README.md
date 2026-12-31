@@ -18,7 +18,6 @@ The files from April are multi-sweep recordings sampled at 10 kHz; the tests exe
 the first two sweeps of each file. All files are committed unmodified from the
 source recordings (2026-04-08, cell1). `2026_04_10_0010.abf` is committed
 unmodified from the source recording (2026-04-10, cell3).
-`2026_12_31_0001.abf` is not used by a test yet.
 
 ## SHA256 checksums
 

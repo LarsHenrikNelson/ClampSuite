@@ -1,6 +1,8 @@
 import pytest
 
 from tests.data_downloads import (
+    ABF_DATA_URL,
+    CHIRP_FILES,
     CSJSON_DATA_URL,
     MSN_CURRENT_CLAMP_EXTRA_FILES,
     MSN_EPSC_EXTRA_FILES,
@@ -82,6 +84,13 @@ def msn_epsc_data_json():
         CSJSON_DATA_URL, acq_type, MSN_EPSC_EXTRA_FILES
     )
     return files, yaml_path, xlsx_path
+
+
+@pytest.fixture(scope="session")
+def chirp_data_abf():
+    """Returns ``(abf_paths, atf_path)``."""
+    *recordings, stimulus = download_extra_files(ABF_DATA_URL, "chirp", CHIRP_FILES)
+    return recordings, stimulus
 
 
 @pytest.fixture(scope="session")
@@ -180,6 +189,7 @@ def iir_zero_input_data():
 
 
 NETWORK_FIXTURE_NAMES = {
+    "chirp_data_abf",
     "current_clamp_data_scanimage",
     "current_clamp_data_json",
     "msn_current_clamp_experiment",

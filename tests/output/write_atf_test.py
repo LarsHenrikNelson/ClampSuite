@@ -25,8 +25,14 @@ def read_atf(path: Path) -> tuple[list[str], np.ndarray]:
     return header, table
 
 
+def padding(n_samples: int) -> tuple[int, int]:
+    """Start of the data and length of the file without ``sweep_samples``."""
+    hold = -(-n_samples // 62)
+    return hold, 64 * hold
+
+
 def test_header_lines(tmp_path):
-    write_atf(np.zeros((64, 2)), FS, path=tmp_path / "h.atf")
+    write_atf(np.zeros((62, 2)), FS, path=tmp_path / "h.atf")
     header, table = read_atf(tmp_path / "h.atf")
     assert header[0] == "ATF\t1.0"
     # 0 optional header records, then the column count (time + 2 signals);
@@ -42,10 +48,13 @@ def test_round_trip_multi_channel(tmp_path):
     data = np.column_stack([100 * np.sin(2 * np.pi * 5 * t), -3.5 * t, np.ones(n)])
     write_atf(data, FS, path=tmp_path / "m.atf")
     _, table = read_atf(tmp_path / "m.atf")
-    assert table.shape == (n, 4)
-    np.testing.assert_allclose(table[:, 0], t, rtol=RTOL, atol=0)
+    start, rows = padding(n)
+    assert table.shape == (rows, 4)
+    np.testing.assert_allclose(table[:, 0], np.arange(rows) / FS, rtol=RTOL, atol=0)
     # columns stay in order; zeros compare exactly
-    np.testing.assert_allclose(table[:, 1:], data, rtol=RTOL, atol=1e-12)
+    np.testing.assert_allclose(
+        table[start : start + n, 1:], data, rtol=RTOL, atol=1e-12
+    )
 
 
 def test_one_dimensional_input_is_one_column(tmp_path):
@@ -53,29 +62,48 @@ def test_one_dimensional_input_is_one_column(tmp_path):
     write_atf(data, FS, path=tmp_path / "one.atf")
     header, table = read_atf(tmp_path / "one.atf")
     assert header[1] == "0\t2"
-    assert table.shape == (128, 2)
-    np.testing.assert_allclose(table[:, 1], data, rtol=RTOL, atol=1e-12)
+    assert table.shape == (192, 2)
+    np.testing.assert_allclose(table[3:131, 1], data, rtol=RTOL, atol=1e-12)
 
 
 def test_integer_input(tmp_path):
     data = np.arange(-32, 32, dtype=np.int16)
     write_atf(data, FS, path=tmp_path / "int.atf")
     _, table = read_atf(tmp_path / "int.atf")
-    np.testing.assert_array_equal(table[:, 1], data)
+    np.testing.assert_array_equal(table[2:66, 1], data)
 
 
 @pytest.mark.parametrize(
-    ("n_samples", "n_rows"), [(1, 64), (63, 64), (64, 64), (65, 128), (100, 128)]
+    ("n_samples", "sweep", "start", "n_rows"),
+    [
+        (1, None, 1, 64),
+        (62, None, 1, 64),
+        (63, None, 2, 128),
+        (190_000, None, 3065, 196_160),
+        (190_000, 220_000, 3438, 220_000),
+        (48_000, 50_000, 782, 50_000),  # not a multiple of 64
+    ],
 )
-def test_pads_to_multiple_of_64_with_zeros(tmp_path, n_samples, n_rows):
+def test_pads_both_ends_with_zeros(tmp_path, n_samples, sweep, start, n_rows):
     data = np.full((n_samples, 1), 7.0)
-    write_atf(data, FS, path=tmp_path / "pad.atf")
+    write_atf(data, FS, path=tmp_path / "pad.atf", sweep_samples=sweep)
     _, table = read_atf(tmp_path / "pad.atf")
     assert table.shape == (n_rows, 2)
-    np.testing.assert_array_equal(table[:n_samples, 1:], 7.0)
-    np.testing.assert_array_equal(table[n_samples:, 1:], 0.0)
+    end = start + n_samples
+    # Clampex holds the first and last 1/64 of the sweep: no data there
+    assert start >= n_rows / 64 and end <= n_rows - n_rows / 64
+    np.testing.assert_array_equal(table[:start, 1], 0.0)
+    np.testing.assert_array_equal(table[start:end, 1], 7.0)
+    np.testing.assert_array_equal(table[end:, 1], 0.0)
     # the time column continues through the padding at the sample rate
     np.testing.assert_allclose(table[:, 0], np.arange(n_rows) / FS, rtol=RTOL)
+
+
+def test_sweep_that_is_too_short_raises(tmp_path):
+    with pytest.raises(ValueError, match="do not fit into a sweep of 64000"):
+        write_atf(np.ones(62_001), FS, tmp_path / "s.atf", sweep_samples=64_000)
+    assert not list(tmp_path.iterdir())
+    write_atf(np.ones(62_000), FS, tmp_path / "s.atf", sweep_samples=64_000)
 
 
 @pytest.mark.parametrize("fs", [1_000, 10_000.0, 20_000, 44_100.0])
@@ -94,9 +122,10 @@ def test_long_recording_time_stamps_stay_distinct(tmp_path, fs, seconds):
     data = 100 * np.sin(2 * np.pi * np.arange(n) / fs)
     write_atf(data, fs, path=tmp_path / "long.atf")
     _, table = read_atf(tmp_path / "long.atf")
-    assert table.shape == (n, 2)
+    start, rows = padding(n)
+    assert table.shape == (rows, 2)
     np.testing.assert_allclose(np.diff(table[:, 0]), 1 / fs, rtol=1e-4)
-    np.testing.assert_allclose(table[:, 1], data, rtol=RTOL, atol=1e-12)
+    np.testing.assert_allclose(table[start : start + n, 1], data, rtol=RTOL, atol=1e-12)
 
 
 @pytest.mark.parametrize("name", ["stim.atf", "STIM.ATF"])
@@ -130,11 +159,11 @@ def test_path_is_required():
 def test_overwrites_existing_file(tmp_path):
     target = tmp_path / "o.atf"
     write_atf(np.ones((200, 3)), FS, path=target)
-    write_atf(np.full(64, 2.0), FS, path=target)
+    write_atf(np.full(62, 2.0), FS, path=target)
     header, table = read_atf(target)
     assert header[1] == "0\t2"
     assert table.shape == (64, 2)
-    np.testing.assert_array_equal(table[:, 1], 2.0)
+    np.testing.assert_array_equal(table[1:63, 1], 2.0)
 
 
 def test_transposed_input_warns(tmp_path):

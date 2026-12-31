@@ -50,7 +50,9 @@ do not work with this version, and many results change. Do not mix results from 
   latency, charge and decay fits.
 - `lfp` analysis: fiber volley, field potential and slope for every pulse.
 - `ramp` analysis: rheobase, firing rate, I-V curve and resistance, and the effect of the ramp speed.
-- `chirp` analysis: impedance and resonance.
+- `chirp` analysis: impedance and resonance, for every sweep and for all sweeps of an epoch together.
+  The impedance is averaged over neighboring frequencies (`smooth_hz`). Warns when an `.atf` stimulus
+  does not match the recording (sampling rate, length, number of sweeps).
 - `spontaneous_spikes` analysis for loose-patch recordings.
 - Correct results by hand: add, remove and move PSC events (`add_event`, `remove_event`,
   `update_event`), and add and remove spontaneous spikes (`add_spike`, `remove_spike`).
@@ -58,7 +60,8 @@ do not work with this version, and many results change. Do not mix results from 
 - Analyze one epoch or acquisition again with other settings (`analyze_epoch`, `analyze_acquisition`).
 - Follow and stop a long analysis: the callback is called after every acquisition, and after `cancel`
   the analysis stops, keeps the previous results and returns `False`.
-- Write stimulus files for Clampex with `clampsuite.output.write_atf`.
+- Write stimulus files for Clampex with `clampsuite.output.write_atf`. Zeros are added at both ends,
+  because Clampex does not play the first and last 1/64 of a sweep.
 - Voltage sag and I-V curve in the current clamp analysis.
 - Documentation of the evoked PSC, LFP and ramp analyses.
 

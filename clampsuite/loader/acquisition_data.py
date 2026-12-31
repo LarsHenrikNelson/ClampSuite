@@ -125,6 +125,9 @@ class AcquisitionData:
         units: Units of the acquisition data.
         digital_pulses: Pulses on the digital outputs, ordered by start. Only
             ABF files have them.
+        sweep: Index of the sweep in its file, starting at 0. ``None`` for file
+            types with one acquisition per file.
+        n_sweeps: Number of sweeps in the file, or ``None``.
     """
 
     acq_number: int
@@ -144,6 +147,8 @@ class AcquisitionData:
     offset: float = 0.0
     units: str = "mV"
     digital_pulses: list[DigitalPulse] = field(default_factory=list)
+    sweep: int | None = None
+    n_sweeps: int | None = None
 
     _fs_multiplier: float = field(default=1.0, repr=False)
 

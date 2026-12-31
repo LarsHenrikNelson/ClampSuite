@@ -365,7 +365,12 @@ def test_analyze_and_get_all_data_chirp():
 
     data = exp.get_all_data()
     df_dict = data["chirp"][0]
-    assert set(df_dict) == {"Acq Parameters", "Frequency", "Epoch Parameters"}
+    assert set(df_dict) == {
+        "Acq Parameters",
+        "Frequency",
+        "Epoch Frequency",
+        "Epoch Parameters",
+    }
     acq_df = df_dict["Acq Parameters"]
     assert len(acq_df) == 4
     assert np.isfinite(acq_df["impedance_MOhm"]).all()

@@ -227,6 +227,8 @@ class ABFLoader(BaseLoader):
             acq_dict["name"] = f"{filename}_{str(self.acq_count).zfill(3)}"
             acq_dict["acq_type"] = "other"
             acq_dict["pulse_pattern"] = int(i)
+            acq_dict["sweep"] = int(i)
+            acq_dict["n_sweeps"] = int(nacqs)
 
             acq_dict["gain"] = channels[self.main_channel][5]
             acq_dict["offset"] = channels[self.main_channel][6]
@@ -252,7 +254,9 @@ class ABFLoader(BaseLoader):
             temp_dict[self.acq_count] = acq_dict
             self.callback_func(f"Acquisition {i + 1} of {nacqs} from {filename}")
         epoch_info = file._axon_info["dictEpochInfoPerDAC"]
-        if epoch_info:
+        # With a stimulus file (nWaveformSource 2) the epoch table is not used,
+        # but its old content is still in the header.
+        if epoch_info and dac_info[next(iter(epoch_info))]["nWaveformSource"] != 2:
             self.pulse_from_epoch(file, temp_dict)
         acqs = {key: AcquisitionData(**val) for key, val in temp_dict.items()}
         return acqs
