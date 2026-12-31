@@ -105,7 +105,7 @@ def _add_spike(array: np.ndarray, peak_index: int) -> None:
 def spike_trace() -> np.ndarray:
     """Three identical spikes on a flat -70 mV baseline."""
     array = np.full(N_SAMPLES, BASELINE_MV, dtype=float)
-    for peak_index in PEAKS:
+    for peak_index in PEAKS.tolist():
         _add_spike(array, peak_index)
     return array
 

@@ -31,7 +31,7 @@ def make_acq(
     for index, amplitude in enumerate(amplitudes):
         t = np.clip(x - (200 + index * isi + 4), 0, None)
         y = (1 - np.exp(-t)) * np.exp(-t / 15)
-        trace += sign * amplitude * y / y.max()
+        trace += sign * amplitude * y / np.max(y)
     return AcquisitionData(
         acq_number=number,
         array=trace,

@@ -142,7 +142,7 @@ class SpontaneousSpikeAcquisition(BaseAcquisitionAnalysis):
         reach = int(search_ms * self.acq_data.s_r_c)
         first = max(index - reach, 0)
         window = trace[first : index + reach + 1]
-        lowest = int(window.argmin())
+        lowest = int(np.argmin(window))
         # The lowest point at an edge means the trace is still falling there.
         if lowest in (0, window.size - 1):
             raise ValueError(f"No trough within {search_ms} ms of {index}")

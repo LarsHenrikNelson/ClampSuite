@@ -110,7 +110,7 @@ class ChirpAcquisition(BaseAcquisitionAnalysis):
         freqs, z = self.z()
         self["q"] = z.max() / z[0]
 
-        indx = z.argmax()
+        indx = np.argmax(z)
         self["frequency_hz"] = freqs[indx]
         self["impedance_MOhm"] = z[indx]
 

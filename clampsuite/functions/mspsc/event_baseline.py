@@ -41,7 +41,7 @@ def find_baseline(event_array: np.ndarray, peak_index: int, fs: float) -> int:
             peak_index - search_start[-1]
         )
         new_slope = slope + 1
-        i = search_start[-1]
+        i = int(search_start[-1])
         while new_slope > slope and i > 0:
             slope = (event_array[i] - event_peak_y) / (peak_index - i)
             i -= 1

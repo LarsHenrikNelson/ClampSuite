@@ -61,8 +61,8 @@ class ExpDecay(Detrend):
     name: ClassVar[str] = "exp_decay"
 
     def __call__(self, array: np.ndarray, fs: float) -> np.ndarray:
-        maximum = array.argmax()
-        minimum = array.argmin()
+        maximum = np.argmax(array)
+        minimum = np.argmin(array)
         if np.abs(array[maximum]) > np.abs(array[minimum]):
             peak = maximum
         else:

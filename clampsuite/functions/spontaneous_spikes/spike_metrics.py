@@ -75,7 +75,7 @@ def presence(
         h, _ = np.histogram(spike_times, bins=bins)
         reg_out = stats.linregress(np.arange(h.size), h)
         output = Presence(
-            presence_ratio=np.sum(h > 0) / nbins,
+            presence_ratio=int(np.sum(h > 0)) / nbins,
             reg_slope=reg_out.slope,
             reg_pvalue=reg_out.pvalue,
             modulation_index=modulation_index(h),

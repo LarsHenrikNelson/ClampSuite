@@ -10,8 +10,8 @@ authors = [{ name = "Lars Henrik Nelson", email = "larshnelson@protonmail.com" }
 dynamic = ["version"]
 keywords = ["electrophysiology", "analysis"]
 dependencies = [
-    "neo",
-    "numpy>=1.23.3,<2.4",
+    "neo>=0.14.6",
+    "numpy>=1.23.3,<3",
     "pandas>=1.4.4",
     "pyyaml>=6.0",
     "scipy>=1.9.1",

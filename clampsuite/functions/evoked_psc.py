@@ -398,7 +398,7 @@ class EvokedPSC:
             below = np.flatnonzero(y < fraction * amplitude)
             if below.size == 0 or below[-1] + 1 >= y.size:
                 return {}
-            i = below[-1]
+            i = int(below[-1])
             crossings.append(i + (fraction * amplitude - y[i]) / (y[i + 1] - y[i]))
             y = y[: i + 2]
         high, low = crossings
@@ -417,7 +417,7 @@ class EvokedPSC:
         below = np.flatnonzero(y < amplitude / np.e)
         end = y.size
         if below.size and below[0] > 0:
-            i = below[0]
+            i = int(below[0])
             tau = i - 1 + (y[i - 1] - amplitude / np.e) / (y[i - 1] - y[i])
             output["est_tau"] = tau / self.s_r_c
             # Later there is only noise and drift left to fit. A second, slower

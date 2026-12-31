@@ -11,7 +11,7 @@ def third_derivative(
     derivatives: dict[str, np.ndarray], start: int, end: int, fs: float, **kwargs
 ):
     dddv = -derivatives["dddv"][start:end]
-    curr = dddv.argmax()
+    curr = int(np.argmax(dddv))
     step = max(1, int(fs / 10000))
     while curr > step and (dddv[curr] - dddv[curr - step]) > 0:
         curr -= 1
@@ -34,7 +34,7 @@ def method_vii(derivatives: dict[str, np.ndarray], start: int, end: int, **kwarg
     ddv = derivatives["ddv"][start:end]
     dv = derivatives["dv"][start:end]
     method_vii = ddv * (1 + dv**2) ** (-3 / 2)
-    peak = method_vii.argmax() + start
+    peak = np.argmax(method_vii) + start
     return peak
 
 
@@ -47,7 +47,7 @@ def method_ii(derivatives: dict[str, np.ndarray], start: int, end: int, **kwargs
     # hid the valid samples and left NaN in .data at the first flat
     # sample, where .data.argmax() then degenerated to.
     temp = (dddv * dv - ddv**2) / (np.ma.array(dv**3, mask=dv == 0))
-    peak = temp.argmax() + start
+    peak = np.argmax(temp) + start
     return peak
 
 
@@ -56,7 +56,7 @@ def first_derivative(
 ):
     dv = derivatives["dv"][start:end]
 
-    peak_idx = dv.argmax()
+    peak_idx = np.argmax(dv)
     gate_10pct = dv[peak_idx] * 0.10
 
     # Stage 2: Backtrack from peak until velocity drops below 10% gate
@@ -76,7 +76,7 @@ def second_derivative(
     derivatives: dict[str, np.ndarray], start: int, end: int, fs: float, **kwargs
 ):
     ddv = derivatives["ddv"][start:end]
-    curr = ddv.argmax()
+    curr = int(np.argmax(ddv))
     step = max(1, int(fs / 10000))
     while curr > step and (ddv[curr] - ddv[curr - step]) > 0:
         curr -= 1
@@ -95,7 +95,7 @@ def piecewise_threshold(
     are parallel or cross outside the window start to dV/dt peak range.
     """
     dv_seg = derivatives["dv"][start:end]
-    peak_idx = dv_seg.argmax()
+    peak_idx = np.argmax(dv_seg)
     peak_val = dv_seg[peak_idx]
 
     val_5 = peak_val * 0.05

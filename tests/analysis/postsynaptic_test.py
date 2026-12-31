@@ -460,7 +460,7 @@ def test_avg_event():
     scaled = epoch.avg_event(scale=True)
     assert scaled.shape == (int(30 * S_R_C),)
     assert scaled[:150].min() >= 0 and scaled[:150].max() <= 1
-    assert scaled.argmin() == epoch.avg_event().argmin()
+    assert np.argmin(scaled) == np.argmin(epoch.avg_event())
 
 
 def test_analyze_without_config_uses_defaults():

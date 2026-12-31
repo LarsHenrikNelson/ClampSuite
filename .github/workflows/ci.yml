@@ -2,7 +2,7 @@
 #
 # Replaces the old develop.yml + main.yml (BUG-09): no `ruff --exit-zero`
 # (lint can fail), no stale `ref: develop` pin, uv-only toolchain instead of
-# pip, ty type check added, Python matrix 3.11-3.14 with a Windows
+# pip, ty type check added, Python matrix 3.11-3.15 with a Windows
 # leg, and coverage reported on the offline suite.
 #
 # GIN network tests are NOT part of the PR gate — see network.yml
@@ -67,13 +67,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        # Python 3.15 is intentionally absent for now: the versions in uv.lock
-        # (numpy 2.3.5, scipy 1.16.3, pandas 2.3.3, PyYAML 6.0.3) ship wheels
-        # only up to cp314, so a 3.15 leg would fall back to source builds.
-        # Newer versions have cp315 wheels but need the numpy<2.4 pin lifted
-        # (see C10 in PLAN.md). requires-python stays >=3.11, so 3.15 users are
-        # not excluded — CI just does not test it yet.
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           # One Windows leg: catches path/OS-specific breakage without
           # doubling the whole matrix.

@@ -87,8 +87,8 @@ def test_iir_zero_phase_preserves_peak():
     causal = IIRFilter(filter_type="butterworth", low_pass=200)(data, FS)
     # Compare the peak inside one interior period (samples 1000-4000,
     # expected peak at 2500); the full traces have several equal peaks.
-    assert abs(zero[1000:4000].argmax() + 1000 - 2500) <= 5
-    assert causal[1000:4000].argmax() + 1000 - 2500 >= 10
+    assert abs(np.argmax(zero[1000:4000]) + 1000 - 2500) <= 5
+    assert np.argmax(causal[1000:4000]) + 1000 - 2500 >= 10
 
 
 def test_iir_requires_cutoff():
