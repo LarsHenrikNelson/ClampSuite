@@ -19,7 +19,7 @@ from clampsuite.analysis.current_clamp.epoch import CurrentClampConfig
 from clampsuite.analysis.evoked.epoch import EvokedPSCConfig
 from clampsuite.analysis.postsynaptic.acq import PostSynapticAcquisitionConfig
 from clampsuite.analysis.postsynaptic.epoch import PostSynapticConfig
-from clampsuite.functions.evoked_psc import EvokedPSC, iterative_peak_window
+from clampsuite.functions.evoked_psc import EvokedPSC
 from clampsuite.functions.lfp import evoked
 from clampsuite.loader import AcquisitionData, ScanImageLoader
 from clampsuite.manager import ExpManager
@@ -205,23 +205,17 @@ def test_oepsc_peaks(oepsc_data_scanimage):
     acqs = load(oepsc_data_scanimage, PSC_LOWPASS)
     assert [acq.acq_number for acq in acqs] == list(range(1, 11))
     for acq in acqs:
-        (event,) = iterative_peak_window(
-            acq.acquisition,
-            window_offset=3,
-            window_size=150,
-            pulse_starts=np.array([acq.pulse_segments[1].start]),
-            sample_rate=acq.fs,
-            statistic="max",
-        )
-        baseline = acq.acquisition[9000:10000].mean()
+        analysis = EvokedPSC(acq.acquisition, acq.fs, [acq.pulse_segments[1].start])
+        (response,) = analysis.analyze()
+        peak = response.peak_index / acq.s_r_c
         if acq.acq_number <= 5:
-            assert event["peak_y"] < baseline
-            assert 1008 < event["peak_x"] < 1014
-            assert 550 < event["amplitude"] < 620
+            assert analysis.direction == "negative"
+            assert 1008 < peak < 1014
+            assert 550 < response.amplitude < 620
         else:
-            assert event["peak_y"] > baseline
-            assert 1025 < event["peak_x"] < 1070
-            assert 600 < event["amplitude"] < 780
+            assert analysis.direction == "positive"
+            assert 1025 < peak < 1070
+            assert 600 < response.amplitude < 780
 
 
 def test_paired_pulse_depression_recovers(paired_pulse_data_scanimage):
@@ -229,17 +223,10 @@ def test_paired_pulse_depression_recovers(paired_pulse_data_scanimage):
     ratios: dict[float, list[float]] = {100.0: [], 200.0: []}
     for acq in load(paired_pulse_data_scanimage, PSC_LOWPASS):
         starts = [s.start for s in acq.pulse_segments if s.amp > 0]
-        first, second = iterative_peak_window(
-            acq.acquisition,
-            window_offset=3,
-            window_size=40,
-            pulse_starts=np.array(starts),
-            sample_rate=acq.fs,
-            statistic="max",
-        )
-        for event, start in zip((first, second), starts, strict=True):
-            assert 10 < event["peak_x"] - start < 16
-        ratios[starts[1] - starts[0]].append(second["amplitude"] / first["amplitude"])
+        first, second = EvokedPSC(acq.acquisition, acq.fs, starts).analyze()
+        for response, start in zip((first, second), starts, strict=True):
+            assert 10 < response.peak_index / acq.s_r_c - start < 16
+        ratios[starts[1] - starts[0]].append(second.amplitude / first.amplitude)
     assert [len(i) for i in ratios.values()] == [5, 5]
     assert max(ratios[100.0]) < min(ratios[200.0])
     assert max(ratios[200.0]) < 1

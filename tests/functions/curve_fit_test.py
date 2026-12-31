@@ -62,8 +62,6 @@ from clampsuite.functions.curve_fit import (
     linear,
 )
 from clampsuite.functions.curve_fit.curve_fit_base import CurveFitBase, ModelMetrics
-from clampsuite.functions.curve_fit.psc_fit import _fit_psc, psc_sexp
-from clampsuite.functions.curve_fit.utilities import _detect_pos_neg
 
 FS = 10000.0
 S_R_C = FS / 1000
@@ -602,70 +600,6 @@ def test_linear_model_evaluates_slope_and_intercept():
     assert linear(np.array([1.0, 2.0, 3.0]), 2.0, 1.0) == pytest.approx([3.0, 5.0, 7.0])
 
 
-# --- psc_sexp / _fit_psc --------------------------------------------------
-
-
-def test_psc_sexp_default_parameters_shape():
-    y = psc_sexp(X_MS)
-    # The double-exponential PSC template: zero at onset, peak slightly
-    # below the nominal amplitude, then decay towards zero. The default
-    # decay tau is 50 ms, so at the end of the 99.9 ms grid the trace is
-    # only ~2 decay taus in (~-3.2 pA of the -20 pA amplitude).
-    assert y[0] == 0.0
-    assert y.min() == pytest.approx(-19.7792, abs=1e-3)
-    assert y.argmin() == 67  # peak at 6.7 ms
-    assert y[-1] == pytest.approx(-3.2454, abs=1e-3)
-
-
-def test_psc_sexp_scales_with_amplitude_and_sign():
-    x = np.arange(1000) / S_R_C
-    inward = psc_sexp(x, amplitude=-25.0, rise_tau=0.3, decay_tau=5.0, risepower=0.5)
-    assert inward.min() == pytest.approx(-24.7161, abs=1e-3)
-    assert inward.argmin() == 7  # peak at 0.7 ms
-
-    outward = psc_sexp(x, amplitude=25.0, rise_tau=0.3, decay_tau=5.0, risepower=0.5)
-    assert outward.max() == pytest.approx(24.7161, abs=1e-3)
-    assert outward.argmin() == 0  # positive trace: minimum stays at onset
-
-
-def test_psc_sexp_risepower_shifts_the_peak():
-    x = np.arange(1000) / S_R_C
-    fast = psc_sexp(x, amplitude=-25.0, rise_tau=0.3, decay_tau=5.0, risepower=0.5)
-    slow = psc_sexp(x, amplitude=-25.0, rise_tau=0.3, decay_tau=5.0, risepower=1.0)
-    assert fast.argmin() == 7  # risepower 0.5 peaks at 0.7 ms
-    assert slow.argmin() == 9  # risepower 1 peaks later, at 0.9 ms
-    assert slow.min() == pytest.approx(-23.7453, abs=1e-3)
-
-
-def _event_acquisition(amplitude: float) -> np.ndarray:
-    array = np.zeros(1000)
-    array[:400] = psc_sexp(
-        np.arange(400) / S_R_C,
-        amplitude=amplitude,
-        rise_tau=0.3,
-        decay_tau=4.0,
-        risepower=0.6,
-    )
-    return array
-
-
-def test_fit_psc_recovers_negative_event_with_auto_direction():
-    popt = _fit_psc(_event_acquisition(-25.0), 0.0, 40.0, FS, None)
-    assert popt == pytest.approx([-25.0, 0.3, 4.0, 0.6], rel=1e-3)
-
-
-def test_fit_psc_recovers_positive_event_with_auto_direction():
-    popt = _fit_psc(_event_acquisition(25.0), 0.0, 40.0, FS, None)
-    assert popt == pytest.approx([25.0, 0.3, 4.0, 0.6], rel=1e-3)
-
-
-def test_fit_psc_explicit_direction_matches_auto_detection():
-    array = _event_acquisition(-25.0)
-    auto = _fit_psc(array, 0.0, 40.0, FS, None)
-    explicit = _fit_psc(array, 0.0, 40.0, FS, "negative")
-    assert explicit == pytest.approx(auto)
-
-
 # --- estimate_decay -------------------------------------------------------
 
 
@@ -708,14 +642,6 @@ def test_estimate_decay_empty_array_raises():
 
 
 # --- utilities / CurveFitBase ---------------------------------------------
-
-
-def test_detect_pos_neg_matrix():
-    assert _detect_pos_neg(np.array([1.0, 2.0, 3.0])) == "positive"
-    assert _detect_pos_neg(np.array([-3.0, -2.0, -1.0])) == "negative"
-    # |max| == |min| counts as negative.
-    assert _detect_pos_neg(np.array([0.0, 0.0])) == "negative"
-    assert _detect_pos_neg(np.array([-1.0, 5.0])) == "positive"
 
 
 def test_curve_fit_base_is_abstract():

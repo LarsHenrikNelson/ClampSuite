@@ -22,8 +22,15 @@ from typing import Any
 import numpy as np
 import pytest
 
-from clampsuite.functions.curve_fit.psc_fit import psc_sexp
 from clampsuite.functions.lfp import evoked as lfp_evoked
+
+
+def psc_sexp(x, amplitude, rise_tau, decay_tau, risepower):
+    """Event shape: a rise to a power times an exponential decay."""
+    peak = (decay_tau / rise_tau) ** (rise_tau / (rise_tau - decay_tau))
+    rise = (1 - np.exp(-x / rise_tau)) ** risepower
+    return amplitude / peak * rise * np.exp(-x / decay_tau)
+
 
 FS = 10000.0
 S_R_C = FS / 1000
