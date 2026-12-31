@@ -512,12 +512,17 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-59 | `analysis/current_clamp/epoch.py::get_epoch_features`, `fi_fit` | **Fixed 2026-12-30.** Ramps were treated as steps in the epoch table. (a) `Rheobase (pA)` is the ramp's *final* current, not the current at the first spike: 300 pA on `msn_current_clamp` AD0_53–56, where the old analysis had 176.9–193.0. Interpolating from the level before the ramp to its final level at the first threshold gives 193.0, 186.7, 191.2, 177.0, i.e. the old values within 0.1 pA (ABF ramps can start above 0 pA). (b) The F-I fit uses final ramp currents, so the ABF ramp fixture gets a plausible-looking but meaningless F-I curve | — |
 
 | BUG-60 | `analysis/current_clamp/acq.py` | **Fixed 2026-12-31 (C9b).** The pulse window was read before the first preprocessing run, so with a `Resample` preprocessor in `ExpManager` it stayed at the old sampling rate: 1000-5000 instead of 2000-10000 with `BSpline(order=2)`. It is now read after the trace is computed | C9b |
-| BUG-61 | `functions/curve_fit/iv_curve.py::fit_iv` | **Fixed 2026-12-31 (C9b).** Crashed when all currents were the same (scipy raises). Rare before; with `iv_end=0` two cycles with 0 pA as the only current at or below 0 are enough. NaN now | C9b |
-| BUG-62 | `analysis/current_clamp/acq.py::analyze` | **Open.** Analyzing an acquisition again (`ExpManager.analyze_acquisition` with other settings) keeps the old `rebound_spike` when the new run finds none (reproduced); from reading the code, `sag_fit` and `mem_tau_fit` too. A new `analyze()` of everything is not affected. `RampAcquisition` resets its results | — |
+| BUG-61 | `functions/curve_fit/iv_curve.py::fit_iv` | **Fixed 2026-12-31 (C9b).** Crashed when all currents were the same (scipy raises). Rare before; with `iv_end=0` two cycles with 0 pA as the only current at or below 0 are enough. The resistance is NaN now, and the intercept is the mean voltage when the current is 0 pA (owner's suggestion). statsmodels does not raise, but its pseudo-inverse gives an arbitrary slope (1300 MΩ for three sweeps at −50 pA) | C9b |
+| BUG-62 | `analysis/current_clamp/acq.py::analyze` | **Fixed 2026-12-31.** Analyzing an acquisition again (`ExpManager.analyze_acquisition` with other settings) kept the old `rebound_spike`, `sag_fit` and `mem_tau_fit` when the new run found none. A new `analyze()` of everything was not affected. Results are now reset first | — |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C9b follow-up: BUG-61 and BUG-62 ✅
+
+- **BUG-62** fixed: results are reset before every current-clamp analysis. **BUG-61** refined: a single current of 0 pA gives the mean voltage as the intercept.
+- Offline 733 → **737 passed**, network **37 passed**; all other gates ✅. Next chunk: **C14**.
 
 ### 2026-12-31 — C9b ✅
 
@@ -529,7 +534,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - Later ABF ramps start above threshold, so their resistance is meaningless (thousands of MΩ, one negative). Documented, not filtered.
 - Docs: new `analysis_methods/ramp_methods.rst` with the ramp-speed trade-off. The citation for the slow-ramp part (Platkiewicz and Brette 2011) was checked from its abstract only.
 - Correction to the 2026-12-30 entry "ramp analysis checked": the old ramp rate was spikes / (ramp end - first threshold), not (n - 1) / (last - first spike). It is 1.5-2.5 % higher than the new `Mean Rate (Hz)`, which matches the values in the spec.
-- Found, not fixed: **BUG-62** (old results left after a second analysis).
+- Found: **BUG-62** (old results left after a second analysis), fixed in the follow-up above.
 - Offline 704 → **733 passed**, network 35 → **37 passed**, coverage 95 %. `ruff check`, `ruff format --check`, `ty check` ✅.
 - Next chunk: **C14**.
 

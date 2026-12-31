@@ -91,6 +91,10 @@ class CurrentClampAcquisition(SpikeAcquisitionAnalysis):
 
     def __post_init__(self):
         super().__post_init__()
+        self._reset_results()
+
+    def _reset_results(self) -> None:
+        self._analysis_variables.clear()
         self._analysis_variables["baseline_mv"] = np.nan
         self._analysis_variables["delta_v_mv"] = np.nan
         self._analysis_variables["delta_v_index"] = np.nan
@@ -121,8 +125,9 @@ class CurrentClampAcquisition(SpikeAcquisitionAnalysis):
         """
         if config is None:
             config = CurrentClampAcquisitionConfig()
-        # Analysis functions
         self._analysis_done()
+        # Some results are only stored when they are found.
+        self._reset_results()
         acquisition = self._read_trace()
         self["baseline_mv"] = np.mean(acquisition[: self._pulse_start])
 

@@ -588,10 +588,14 @@ def test_fit_iv_empty_selection_returns_nan_output():
 
 
 @pytest.mark.parametrize("repeats", [1, 3])
-def test_fit_iv_needs_two_different_currents(repeats):
-    """scipy raises when the same current is repeated."""
-    result = fit_iv(np.zeros(repeats), np.arange(repeats, dtype=float))
-    assert np.isnan(result).all()
+@pytest.mark.parametrize("amp", [0.0, -50.0])
+def test_fit_iv_of_a_single_current(repeats, amp):
+    """No slope; the mean voltage is the intercept only at 0 pA."""
+    voltage = np.arange(repeats, dtype=float) - 5
+    result = fit_iv(np.full(repeats, amp), voltage)
+    assert np.isnan(result.slope) and np.isnan(result.membrane_resistance)
+    expected = voltage.mean() if amp == 0 else np.nan
+    assert result.intercept == pytest.approx(expected, nan_ok=True)
 
 
 def test_linear_model_evaluates_slope_and_intercept():

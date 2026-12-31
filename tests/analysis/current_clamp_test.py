@@ -998,6 +998,24 @@ def test_only_ramps_gives_no_tables():
     assert make_epoch({1: ramp}).df_dict == {}
 
 
+@pytest.mark.parametrize(
+    ("pulse_amp", "array", "first"),
+    [
+        (150.0, spike_trace(150.0, [5500]), {}),
+        (-50.0, SAG_TRACE, {"fit_sag_decay": 1, "fit_mem_tau": 1}),
+    ],
+)
+def test_analyzing_again_discards_the_old_results(pulse_amp, array, first):
+    """A rebound spike and the fits used to stay (BUG-62)."""
+    acq = analyze_acq(pulse_amp, array, **first)
+    before = acq.data()[0]
+    acq.analyze(CurrentClampAcquisitionConfig(min_spike_voltage=60))
+    expected = analyze_acq(pulse_amp, array, min_spike_voltage=60).data()[0]
+    assert before.keys() != expected.keys()
+    assert list(acq.data()[0]) == list(expected)
+    pd.testing.assert_series_equal(pd.Series(acq.data()[0]), pd.Series(expected))
+
+
 def test_pulse_window_follows_a_resampled_trace():
     """The window was set before the first preprocessing run (BUG-60)."""
     raw = analyze_acq(150.0, spike_trace(150.0, [2000, 3000, 4000]))
