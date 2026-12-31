@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Deprecated
+
+- `min_spikes` of `CurrentClampAcquisitionConfig` and `curve_fit_decay` of `PostSynapticConfig` never did
+  anything. They give a warning now and will be removed in a future release. To fit the decays of PSCs,
+  set `curve_fit_decay` in `PostSynapticAcquisitionConfig`.
+
+### Fixed
+
+- The spike areas (`AUC`, `AUC Left`, `AUC Right`) are in mV × ms. They were in mV × samples, so **these
+  values change**: at 10 kHz they are 10 times smaller.
+- The membrane resistance of current steps is no longer NaN when a recording of the epoch has no baseline,
+  such as a ScanImage recording of 0 pA without a pulse.
+- The rheobase of current steps is the smallest current with spikes of each cycle. It was the first
+  recording with spikes, which is wrong when the currents are not in increasing order.
+- Rebound spikes must be 10 mV high at every sampling rate. The limit was 10 mV at 10 kHz, but 50 mV at
+  50 kHz.
+
 ## 0.1.1
 
 ### Added

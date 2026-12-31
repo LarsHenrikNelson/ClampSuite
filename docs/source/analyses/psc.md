@@ -248,7 +248,7 @@ pd.DataFrame(rows, columns=["Settings", "Events", "Median amplitude (pA)"]).roun
 
 Settings of {class}`~clampsuite.analysis.postsynaptic.acq.PostSynapticAcquisitionConfig`. All times are in
 ms. Pass them to {class}`~clampsuite.analysis.postsynaptic.epoch.PostSynapticConfig` as
-`acquisition_config`. Its own setting `curve_fit_decay` is not used.
+`acquisition_config`.
 
 | Setting | Default | Meaning |
 |---|---|---|

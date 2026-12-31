@@ -73,7 +73,9 @@ class Spike:
         self._analysis_variables.update({key: o for key, o in zip(WIDTH_KEYS, output)})
 
     def find_auc(self):
-        auc = find_spk_auc(self._array, int(self["threshold_index"]), self["end_index"])
+        auc = find_spk_auc(
+            self._array, int(self["threshold_index"]), self["end_index"], self.fs
+        )
         self._analysis_variables.update({key: a for key, a in zip(AUC_KEYS, auc)})
 
     def find_velocity(self):

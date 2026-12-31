@@ -22,6 +22,8 @@ def fit_iv(
 ) -> IVCurveOutput:
     """Fit a line to voltage (mV) against current (pA).
 
+    Points without a voltage or current (NaN) are left out.
+
     Args:
         current: Currents in pA.
         voltage: Voltages in mV.
@@ -34,6 +36,9 @@ def fit_iv(
         intercept is then the mean voltage if that current is 0 pA, and NaN
         otherwise.
     """
+    current, voltage = np.asarray(current), np.asarray(voltage)
+    valid = ~(np.isnan(current) | np.isnan(voltage))
+    current, voltage = current[valid], voltage[valid]
     if len(current) == 0:
         # Empty input (e.g. an epoch where every acquisition spikes, so no
         # subthreshold rows reach the I-V fit): return the all-NaN fit

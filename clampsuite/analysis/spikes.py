@@ -20,6 +20,8 @@ PlotOutput = tuple[np.ndarray, np.ndarray]
 # the previous spike's AHP to preserve this much charging context (BUG-37;
 # 5 ms is the owner-validated value from the trial on bursting step sweeps).
 MIN_SPIKE_WINDOW_MS = 5.0
+# Smallest prominence of a spike after the pulse.
+REBOUND_PROMINENCE_MV = 10.0
 
 
 def is_ramp(acq_data: AcquisitionData) -> bool:
@@ -165,7 +167,7 @@ class SpikeAcquisitionAnalysis(BaseAcquisitionAnalysis):
         rebound_spikes, _ = signal.find_peaks(
             acquisition[self._pulse_end :],
             height=min_spike_voltage,
-            prominence=int(1 * self.acq_data.s_r_c),
+            prominence=REBOUND_PROMINENCE_MV,
         )
         if len(rebound_spikes) > 0:
             self._analysis_variables["rebound_spike"] = len(rebound_spikes)

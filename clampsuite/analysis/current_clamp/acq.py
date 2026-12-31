@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+import warnings
+from dataclasses import InitVar, dataclass
 from typing import Literal
 
 import numpy as np
@@ -34,9 +35,8 @@ class CurrentClampAcquisitionConfig(BaseAcquisitionConfig):
         min_spike_voltage: Minimum voltage a spike needs to reach
             to be considered a spike.
         threshold_method: Method used to find the spike threshold.
-        min_spikes: Minimum number of spikes an acquisition must have to be
-            considered a "spiking acquisition". Not used by the current
-            analysis pipeline; kept for GUI compatibility.
+        min_spikes: Deprecated and ignored. Passing it gives a ``FutureWarning``. It
+            will be removed in a future release.
         velocity_threshold: The velocity in mV/ms a spike needs to achieve to be
             considered a spike.
         fit_sag_decay: An integer indicating what type of exponential decay to fit to
@@ -60,11 +60,20 @@ class CurrentClampAcquisitionConfig(BaseAcquisitionConfig):
 
     min_spike_voltage: float = 0
     threshold_method: ThresholdType = "piecewise"
-    min_spikes: int = 1
+    min_spikes: InitVar[int | None] = None
     velocity_threshold: float = 0.0
     fit_sag_decay: Literal[0, 1, 2] = 0
     fit_mem_tau: Literal[0, 1, 2] = 0
     fraction_window: tuple[float, float] = (0.5, 1.0)
+
+    def __post_init__(self, min_spikes: int | None):
+        if min_spikes is not None:
+            warnings.warn(
+                "The setting min_spikes of CurrentClampAcquisitionConfig is ignored. "
+                "It will be removed in a future release.",
+                FutureWarning,
+                stacklevel=3,
+            )
 
 
 @register_acquisition
@@ -119,7 +128,7 @@ class CurrentClampAcquisition(SpikeAcquisitionAnalysis):
         Args:
             config: Analysis configuration. Default parameters for the config if passed
                 as ``None`` are min_spike_voltage=0,
-                threshold_method="piecewise", min_spikes=1,
+                threshold_method="piecewise",
                 velocity_threshold=0.0, fit_sag_decay=0, fit_mem_tau=0,
                 fraction_window=(0.5,1.0).
         """

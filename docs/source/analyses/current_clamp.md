@@ -166,7 +166,8 @@ close to threshold change the slope above it. In this cell the resistance is 96 
 
 A spike is a peak during the step that reaches `min_spike_voltage`, is at least 2 mV higher than the
 trace around it, and is at least 2 ms away from a higher peak. The rise must be faster than
-`velocity_threshold`. Peaks after the step are counted as rebound spikes and not measured.
+`velocity_threshold`. Peaks after the step that are at
+least 10 mV high are counted as rebound spikes and not measured.
 
 ### Spike threshold
 
@@ -231,7 +232,7 @@ A spike is measured from its threshold to the threshold of the next spike, or to
 
 ### Rheobase
 
-The current of the first step with spikes in each cycle, averaged over the cycles. It cannot be more
+The smallest current with spikes in each cycle, averaged over the cycles. It cannot be more
 exact than the distance between two steps, here 50 pA. A [ramp](ramp) does not have this limit.
 
 ### Firing rate and adaptation
@@ -265,7 +266,6 @@ Settings of {class}`~clampsuite.analysis.current_clamp.acq.CurrentClampAcquisiti
 | `fraction_window` | (0.5, 1.0) | Part of the step used for delta V, as fractions of its length. |
 | `fit_mem_tau` | 0 | Number of exponentials (1 or 2) for the membrane time constant, 0 for no fit. |
 | `fit_sag_decay` | 0 | Number of exponentials (1 or 2) for the return from the sag, 0 for no fit. |
-| `min_spikes` | 1 | Not used. |
 
 Settings of {class}`~clampsuite.analysis.current_clamp.epoch.CurrentClampConfig`:
 
@@ -295,7 +295,7 @@ One row per spike.
 | `Max Velocity (mV/ms)`, `Min Velocity (mV/ms)` | Fastest rise and fall, and their times. |
 | `Acceleration (mV/ms2)` | Largest second derivative before the peak, and its time. |
 | `Prespike Velocity mV/ms` | Mean dV/dt from the start to the threshold. |
-| `AUC`, `AUC Left`, `AUC Right` | Area above threshold: all of it, before and after the peak. In mV × samples, see [Limits](#limits). |
+| `AUC`, `AUC Left`, `AUC Right` | Area above threshold: all of it, before and after the peak. In mV × ms. |
 
 ### Acq Parameters
 
@@ -323,7 +323,7 @@ One row. Not all columns are averaged over the same acquisitions:
 
 | Column | Averaged over |
 |---|---|
-| `Rheobase (pA)` and all spike columns | The first spike of the first step with spikes in each cycle. |
+| `Rheobase (pA)` and all spike columns | The first spike of the smallest current with spikes in each cycle. |
 | `Sag (mV)`, `Sag (ms)`, both sag ratios, `Peak Deflection (mV)`, `Delta V (mV)` | The steps with the most negative current. |
 | `FI Max Value`, `FI Midpoint`, `FI Slope`, `FI Offset` | Fit of all steps from 0 pA up. Rates are in Hz. The slope is in pA: a small one is a steep curve. |
 | `Delta V (mV) Membrane Resistance`, `Delta V (mV) Slope`, `Delta V (mV) Intercept` | Fit of the steps without spikes between `iv_start` and `iv_end`, in MΩ, mV/pA and mV. |
@@ -335,12 +335,8 @@ example.
 
 ## Limits
 
-- The currents of a cycle must increase. The rheobase uses the first acquisition with spikes, which is
-  not the smallest current when the order is mixed.
-- `AUC` depends on the sampling rate. Divide it by the number of samples per ms to get mV × ms.
-- Some ScanImage recordings of 0 pA contain no pulse. They have no baseline, and the membrane
-  resistance of their epoch is NaN. Leave them out with
-  {meth}`ExpManager.reject <clampsuite.manager.exp_manager.ExpManager.reject>`.
+- Some ScanImage recordings of 0 pA contain no pulse. They have no baseline and no delta V, and are left
+  out of the membrane resistance.
 - Spikes cannot be added or moved by hand. Change the settings and analyze again.
 
 [^druckmann]: Druckmann S et al. (2007). A novel multiple objective optimization framework for

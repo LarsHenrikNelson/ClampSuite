@@ -492,7 +492,7 @@ def test_find_all_spk_widths_matches_single_spike_values():
 
 def test_find_spk_auc_positive_and_partitioned():
     trace = spike_trace()
-    auc, auc_left, auc_right = find_spk_auc(trace, 1979, 3200)
+    auc, auc_left, auc_right = find_spk_auc(trace, 1979, 3200, 10000.0)
 
     assert auc > 0 and auc_left > 0 and auc_right > 0
     # Total area is partitioned at the interpolated peak.
@@ -502,13 +502,24 @@ def test_find_spk_auc_positive_and_partitioned():
 def test_find_all_spk_auc_matches_single_spike_values():
     trace = spike_trace()
     thresholds = np.array([1978, 3178, 4378])
-    auc = find_all_spk_auc(trace, thresholds, PULSE_END)
+    auc = find_all_spk_auc(trace, thresholds, PULSE_END, 10000.0)
 
     assert sorted(auc) == ["auc", "auc_left", "auc_right"]
     assert np.all(auc["auc"] > 0)
     assert np.allclose(auc["auc"], auc["auc_left"] + auc["auc_right"], rtol=1e-3)
     # Identical spikes -> identical areas.
-    assert np.allclose(np.diff(auc["auc"]), 0.0, atol=5.0)
+    assert np.allclose(np.diff(auc["auc"]), 0.0, atol=0.5)
+
+
+@pytest.mark.parametrize("fs", [10000.0, 20000.0, 50000.0])
+def test_find_spk_auc_is_in_mv_ms(fs):
+    """The area was in mV * samples (BUG-74)."""
+    # Triangle of 100 mV and 2 ms, from -40 mV: 100 mV * ms.
+    time = np.arange(0, 10, 1000 / fs)
+    trace = -40 + 100 * np.clip(1 - np.abs(time - 5), 0, None)
+    start = int(round(4 * fs / 1000))
+    areas = find_spk_auc(trace, start, trace.size, fs)
+    assert areas == pytest.approx((100, 50, 50), rel=0.03)
 
 
 # ---------------------------------------------------------------------------

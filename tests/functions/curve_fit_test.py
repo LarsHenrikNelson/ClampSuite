@@ -587,6 +587,14 @@ def test_fit_iv_empty_selection_returns_nan_output():
     assert np.isnan(result.intercept)
 
 
+def test_fit_iv_leaves_out_nan():
+    """One recording without a baseline made the whole fit NaN (BUG-75)."""
+    current = np.array([-100.0, -50.0, 0.0, 0.0])
+    voltage = np.array([-10.0, -5.0, np.nan, 0.0])
+    assert fit_iv(current, voltage).membrane_resistance == pytest.approx(100.0)
+    assert np.isnan(fit_iv(current[2:3], voltage[2:3]).intercept)
+
+
 @pytest.mark.parametrize("repeats", [1, 3])
 @pytest.mark.parametrize("amp", [0.0, -50.0])
 def test_fit_iv_of_a_single_current(repeats, amp):

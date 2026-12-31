@@ -106,12 +106,16 @@ class CurrentClampEpoch(SpikeEpochAnalysis[CurrentClampConfig]):
     def get_epoch_features(self):
         """Pulls all relevant data into a single epoch based summary.
 
-        Rheobase is the pulse amplitude of the first spiking acquisition of each
-        cycle, averaged over the cycles.
+        Rheobase is the smallest current with spikes of each cycle, averaged over
+        the cycles. The spike columns are those of the first spike at this current.
         """
-        rheo_features = self.df_dict["Spike Parameters"].loc[
-            self.df_dict["Spike Parameters"].groupby(["Cycle"])["Acq Number"].idxmin()
-        ]
+        spikes = self.df_dict["Spike Parameters"]
+        # The currents of a cycle can be in any order.
+        rheo_features = (
+            spikes[spikes["Spike Number"] == 0]
+            .sort_values(["Pulse Amp (pA)", "Acq Number"])
+            .drop_duplicates("Cycle")
+        )
         rheo_features = (
             rheo_features.drop(columns=["Acq Number", "Spike Number", "Cycle"])
             .groupby("Epoch")

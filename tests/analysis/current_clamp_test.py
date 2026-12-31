@@ -37,6 +37,7 @@ Synthetic sweeps reuse the deterministic builders from ``tests/exp_manager_test`
 (10 kHz, baseline -70 mV, 100-500 ms pulse window).
 """
 
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -54,7 +55,7 @@ from clampsuite.analysis.current_clamp.epoch import (
 )
 from clampsuite.functions.current_clamp import ThresholdType
 from clampsuite.functions.curve_fit import DExpDecay
-from clampsuite.loader import ABFLoader, AcquisitionData
+from clampsuite.loader import ABFLoader, AcquisitionData, PulseSegment
 from clampsuite.preprocess.resample import BSpline
 from tests.exp_manager_test import (
     BASELINE_MV,
@@ -101,7 +102,6 @@ def test_config_defaults_and_registry():
     assert config.analysis_key() == "current_clamp"
     assert config.min_spike_voltage == 0
     assert config.threshold_method == "piecewise"
-    assert config.min_spikes == 1
     assert config.velocity_threshold == 0.0
     assert config.fit_sag_decay == 0
     assert config.fit_mem_tau == 0
@@ -111,6 +111,15 @@ def test_config_defaults_and_registry():
         is CurrentClampAcquisitionConfig
     )
     assert AnalysisRegistry.get_acquisition("current_clamp") is CurrentClampAcquisition
+
+
+def test_min_spikes_is_deprecated():
+    """The setting never did anything (BUG-76)."""
+    with pytest.warns(FutureWarning, match="min_spikes") as record:
+        config = CurrentClampAcquisitionConfig(min_spikes=1)
+    assert record[0].filename.endswith("current_clamp_test.py")
+    assert config == CurrentClampAcquisitionConfig()
+    assert "min_spikes" not in {field.name for field in dataclasses.fields(config)}
 
 
 # ---------------------------------------------------------------------------
@@ -633,6 +642,19 @@ def test_rebound_spike_detection():
     assert acq_data["rebound_spike_start_index"] == pytest.approx(520.0)  # ms
 
 
+def test_rebound_spike_does_not_depend_on_the_sampling_rate():
+    """The prominence was 1 ms of samples used as mV: 50 mV at 50 kHz (BUG-77)."""
+    array = SAG_TRACE.copy()
+    array[5180:5221] += np.interp(np.arange(41), [0, 20, 40], [0, 30, 0])
+    for order in (1, 5):
+        data = make_acq(1, -50.0, array)
+        if order > 1:
+            data.add_preprocessor(BSpline(order=order))
+        acq = CurrentClampAcquisition(acq_data=data)
+        acq.analyze(CurrentClampAcquisitionConfig(min_spike_voltage=-50))
+        assert acq["rebound_spike"] == 1
+
+
 # ---------------------------------------------------------------------------
 # Epoch features (analyze -> features -> data contract)
 # ---------------------------------------------------------------------------
@@ -712,6 +734,40 @@ def test_epoch_parameters_summary():
     # Rheobase carries the first-spiking sweep's spike metrics along.
     assert row["Threshold (ms)"] == pytest.approx(197.9)
     assert row["HW (ms)"] == pytest.approx(2.477871333476145, rel=1e-6)
+
+
+def test_rheobase_is_the_smallest_current_with_spikes():
+    """It was the first acquisition with spikes, whatever its current (BUG-78)."""
+    peaks = {200.0: [1500, 2500], 100.0: [3000], 50.0: [], 150.0: [2000]}
+    acqs = {
+        number: make_acq(number, amp, spike_trace(amp, peaks[amp]))
+        for number, amp in enumerate(peaks, start=1)
+    }
+    row = make_epoch(acqs).df_dict["Epoch Parameters"].iloc[0]
+    assert row["Rheobase (pA)"] == 100.0
+    assert row["Peak (ms)"] == pytest.approx(300.0)
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_membrane_resistance_with_a_recording_without_a_pulse():
+    """ScanImage recordings of 0 pA can have no pulse and no baseline (BUG-75)."""
+    acqs = {
+        number: make_acq(number, amp, _pulse_response(BASELINE_MV + amp * 0.1))
+        for number, amp in enumerate((-100.0, -50.0, 0.0), start=1)
+    }
+    expected = make_epoch(acqs).df_dict["Epoch Parameters"]
+    empty = make_acq(4, 0.0, _pulse_response(BASELINE_MV))
+    empty.pulse_segments = [
+        PulseSegment(0.0, 0.0, 0.0),
+        PulseSegment(0.0, N_SAMPLES / 10, 0.0),
+    ]
+    acqs[4] = empty
+    epoch = make_epoch(acqs)
+    assert np.isnan(epoch.df_dict["Acq Parameters"]["Baseline (mV)"].iloc[-1])
+    column = "Delta V (mV) Membrane Resistance"
+    resistance = epoch.df_dict["Epoch Parameters"][column].iloc[0]
+    assert resistance == pytest.approx(expected[column].iloc[0])
+    assert resistance == pytest.approx(100.0, rel=0.01)
 
 
 def test_epoch_parameters_fi_and_iv():
