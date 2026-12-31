@@ -680,6 +680,13 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
+### 2026-12-31 — v0.1.1 released
+
+- Owner request. CI green on `dev_ref` and `main` (`1cf93e4`), `main` fast-forwarded, tag `v0.1.1` pushed.
+- **Docs are not online.** The Docs run on `main` failed in the build step, although the same commit built on `dev_ref` and locally, twice with an empty data cache. Cause not known (the log needs a login); a network failure is likely. GitHub Pages is not enabled either.
+- **Left for the owner:** Settings > Pages > Source "GitHub Actions", then run the Docs workflow on `main` again. If the build fails again, read its log. PyPI upload (step 6 of the C10 list), with plain `uv build`.
+- Next chunk: **C15b**.
+
 ### 2026-12-31 — C18 follow-up: BUG-73, `Pchip(k=...)`, version 0.1.1 ✅
 
 - Owner request. **BUG-73** fixed. `k` of `Pchip` is an `InitVar`: accepted by name and as first position, not a field any more. Remove it in a release that may break scripts (0.2.0).
