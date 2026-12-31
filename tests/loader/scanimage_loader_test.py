@@ -92,6 +92,28 @@ def test_mini_segments_and_rc_check(msn_mepsc_data_scanimage):
     assert acq.acquisition.size == 101000
 
 
+@pytest.mark.parametrize(
+    ("header", "analog_input", "units"),
+    [
+        ("currentClamp0=1\rstate.phys.settings.currentClamp1=0\r", "0", "mV"),
+        ("currentClamp0=1\rstate.phys.settings.currentClamp1=0\r", 1, "pA"),
+        ("no clamp mode", "0", "mV"),
+    ],
+)
+def test_find_units(header, analog_input, units):
+    assert loader().find_units(header, analog_input) == units
+
+
+@pytest.mark.parametrize(
+    ("fixture", "units"),
+    zip(FIXTURES, ["mV", "pA", "pA", "mV", "pA"], strict=True),
+)
+def test_units(request, fixture, units):
+    """BUG-58: every recording was labelled mV."""
+    for path in request.getfixturevalue(fixture):
+        assert loader().load_scanimage_file(path).units == units
+
+
 def test_load_files_epochs_and_cycles(paired_pulse_data_scanimage):
     epochs = loader().load_files(paired_pulse_data_scanimage)
     assert len(epochs) > 0

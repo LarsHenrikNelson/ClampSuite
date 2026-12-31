@@ -160,6 +160,15 @@ class ScanImageLoader(BaseLoader):
             component = stim_channels[0]
         return component
 
+    def find_units(self, data_string: str, analog_input: int | str) -> str:
+        """Units of the recording: mV in current clamp, pA in voltage clamp.
+
+        Each input channel has its own clamp mode in the header. Files without it
+        are treated as current clamp, the default of ``AcquisitionData``.
+        """
+        mode = re.search(rf"currentClamp{analog_input}=(\d+)", data_string)
+        return "pA" if mode is not None and int(mode[1]) == 0 else "mV"
+
     def load_scanimage_file(self, path: str | Path) -> AcquisitionData:
         """
         This function takes pathlib.PurePath object or string as the input.
@@ -205,6 +214,7 @@ class ScanImageLoader(BaseLoader):
         acq_dict["rc_check_pulse_start_index"] = int(round(rc_start * samples_per_ms))
         acq_dict["rc_check_pulse_end_index"] = int(round(rc_end * samples_per_ms))
         acq_dict["rc_amp"] = float(rc_amp)
+        acq_dict["units"] = self.find_units(data_string, analog_input)
         acq_dict["gain"] = 1.0
         acq_dict["offset"] = 0.0
         return AcquisitionData(**acq_dict)
