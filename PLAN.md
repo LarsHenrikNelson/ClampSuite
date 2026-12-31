@@ -152,7 +152,7 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C17 | Chirp and ATF writer fixes (BUG-64 to BUG-69) | C8f | ✅ 2026-12-31 |
 | C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | ✅ 2026-12-31 |
 | C18 | Preprocessor fixes (BUG-70 to BUG-72), before the rest of the docs | — | ✅ 2026-12-31 |
-| C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a, C18 | ☐ |
+| C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a, C18 | ✅ 2026-12-31 |
 | C15c | Docs: LFP, loose patch and chirp examples and methods | C15a, C17 | ☐ |
 | C15d | Docs: filtering, how-to pages, missing docstrings | C15a | ☐ |
 | C15e | Docs: switch the links, retire Read the Docs | C15b–C15d | ☐ |
@@ -524,7 +524,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - CI: build with `-W` on every push, with a cache of the GIN files; publish from `main`. The owner enables GitHub Pages in the repository settings.
 - **Done when:** the site builds in CI, the example runs there, no page describes the old GUI, and the owner has approved the look.
 
-#### C15b — Current clamp, ramp and mEPSC
+#### C15b — Current clamp, ramp and mEPSC ✅
 - Example and method for each. The figures of the deconvolution text are made by code.
 - **Done when:** no page uses removed functions; the build passes with `-W`.
 
@@ -675,10 +675,26 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-71 | `preprocess/filter.py::FIRFilter` | **Fixed 2026-12-31 (C18).** `window="kaiser"` and `"gaussian"` raise a `ValueError`: the window parameter `beta_sigma` is only used when `filter_type` (not `window`) is `"kaiser"`. The API docs say that both do not work yet | C18 |
 | BUG-72 | `preprocess/resample.py::Pchip` | **Fixed 2026-12-31 (C18).** Makes the same spline as `BSpline`, not a PCHIP interpolation (identical output). The API docs say so | C18 |
 | BUG-73 | `preprocess/detrend.py::Mean`, `Median` | **Fixed 2026-12-31.** With `end=0` the number of samples is used as a time in ms. Harmless from 1000 Hz up, because the slice stops at the end of the trace; below that the last part of the trace is left out of the baseline. Found by reading the code during C18 | — |
+| BUG-74 | `functions/current_clamp/spike_auc.py::find_spk_auc` | **Open.** The spike `AUC` columns are in mV × samples, so they depend on the sampling rate: 446 at 10 kHz and 899 at 20 kHz (`BSpline(order=2)`) for the same spike. Found during C15b | — |
+| BUG-75 | `analysis/current_clamp/epoch.py::iv_fit` | **Open.** ScanImage recordings of 0 pA can have no pulse (a segment of 0 ms). Their baseline and delta V are NaN, and one NaN makes the I-V fit of the epoch NaN: `interneuron_current_clamp` has no membrane resistance, and 132 MΩ without the four 0 pA recordings (284, 297, 310, 323). Found during C15b | — |
+| BUG-76 | `PostSynapticConfig.curve_fit_decay`, `CurrentClampAcquisitionConfig.min_spikes` | **Open.** Settings that nothing reads. The first looks like it turns on the decay fit; only the one in `acquisition_config` does. Found during C15b | — |
+| BUG-77 | `analysis/spikes.py::_find_rebound_spikes` | **Open.** The prominence is `int(1 * s_r_c)`, a number of samples used as mV: 10 mV at 10 kHz, 50 mV at 50 kHz. Found by reading the code during C15b | — |
+| BUG-78 | `analysis/current_clamp/epoch.py::get_epoch_features` | **Open.** Rheobase is the current of the first spiking acquisition of each cycle, not the smallest current with spikes. Wrong when the currents are not in increasing order. Found by reading the code during C15b | — |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — C15b ✅
+
+- New pages with running examples: `analyses/current_clamp.md`, `analyses/ramp.md` (replaces `ramp.rst`, text kept) and `analyses/psc.md`. Data: `msn_current_clamp` (epoch 1 steps, epoch 2 ramps) and `msn_mepsc`. The deconvolution and the piecewise threshold are plotted by code on the page.
+- Deleted: `mini_methods.rst`, `current_clamp_methods.rst` and their images. `analysis_methods/` only has `filtering.rst` now and stays excluded from the build until C15d.
+- The docstring of `CurrentClampAcquisition.get_delta_v` described the removed smoothing method; corrected. No other code changed.
+- Checked by script: every setting and column named in the tables of the three pages exists.
+- Measured for the pages (600 Hz low-pass, `msn_mepsc`): 410 events by default, 354 with `amp_threshold=5`, 356 with `decay_rise=True`; `"fft"` and `"weiner"` find the same peaks in all 10 recordings.
+- Found, not fixed: BUG-74 to BUG-78. The pages describe BUG-74 to BUG-76 and BUG-78 as limits; change them when these are fixed.
+- Offline **834 passed**, network **44 passed**, coverage 96 % (unchanged); `ruff check`, `ruff format --check`, `ty check` ✅; docs build with `-W` ✅.
+- Next chunk: **C15c**.
 
 ### 2026-12-31 — v0.1.1 released
 

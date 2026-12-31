@@ -23,7 +23,7 @@ extensions = [
     "sphinx_copybutton",
     "sphinx_design",
 ]
-# Still describe the old GUI or removed functions. C15b and C15d rewrite them.
+# filtering.rst still describes the old GUI. C15d rewrites it.
 exclude_patterns = ["_build", "analysis_methods"]
 
 # -- Pages with code ---------------------------------------------------------

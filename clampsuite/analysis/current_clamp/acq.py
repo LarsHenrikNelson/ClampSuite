@@ -215,17 +215,20 @@ class CurrentClampAcquisition(SpikeAcquisitionAnalysis):
         peaks: np.ndarray | list,
         fraction_window: tuple[float, float],
     ) -> tuple[int, float]:
-        """This function finds the delta-v for a pulse. It simply takes the mean
-        value from the pulse start to end for pulses without spikes. For
-        pulses with spikes it takes the mode of the moving mean.
+        """Change in voltage during the pulse, from the baseline.
+
+        Without spikes it is the mean voltage in ``fraction_window``. With spikes it
+        is the threshold of the first spike.
 
         Args:
-            acquisition (np.ndarray): _description_
-            peaks (np.ndarray | list): _description_
-            fraction_window (tuple[float, float]): _description_
+            acquisition: Voltage trace in mV.
+            peaks: Spikes of the pulse. Only used to check if there are any.
+            fraction_window: Start and end of the part of the pulse that is
+                averaged, as fractions of its length.
 
         Returns:
-            tuple[int, float]: _description_
+            tuple[int, float]: Sample at which the voltage was taken (the start of
+            the window or the threshold), and the change in mV.
         """
         if len(peaks) == 0:
             delta_v_index, delta_v = delta(
