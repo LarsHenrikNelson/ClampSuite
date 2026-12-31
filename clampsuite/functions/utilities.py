@@ -25,6 +25,7 @@ def map_keys(keys: Iterable) -> dict:
     unit_map = {
         "mv": "(mV)",
         "pa": "(pA)",
+        "fc": "(fC)",
         "hz": "(Hz)",
         "ms": "(ms)",
         "s": "(s)",
