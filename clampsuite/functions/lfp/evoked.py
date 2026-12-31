@@ -22,8 +22,10 @@ class LFPResponse:
 
     Attributes:
         pulse_index: Start of the pulse.
-        fv_index: Peak of the fiber volley.
+        fv_index: Peak of the fiber volley, or the middle of its window for a mean.
         fv_amplitude: Amplitude of the fiber volley (mV).
+        fv_is_mean: Whether the amplitude is the mean of the fiber volley window,
+            because the volley has no dip of its own.
         fp_index: Peak of the field potential.
         fp_amplitude: Amplitude of the field potential (mV).
         slope_start: Where the field potential starts, after the fiber volley.
@@ -36,6 +38,7 @@ class LFPResponse:
     pulse_index: int
     fv_index: int = -1
     fv_amplitude: float = np.nan
+    fv_is_mean: bool = False
     fp_index: int = -1
     fp_amplitude: float = np.nan
     slope_start: int = -1
@@ -59,7 +62,10 @@ class EvokedLFP:
 
     - Field potential: the minimum of ``field_potential_window``.
     - Fiber volley: the first dip before the field potential that is wide enough and
-      above the noise, or else the minimum of the fiber volley window. It is only
+      above the noise, or else the minimum of the fiber volley window. When that is
+      at the end of the window, the volley is a shoulder on the rise of the field
+      potential, common after a low-pass filter, and the mean of the window is used.
+      A field potential without a volley can look the same. The volley is only
       searched when there is a field potential.
     - Slope start: the highest bump between the two, or else ``slope_delay`` after
       the volley. Without a volley it is the highest point before the field
@@ -67,8 +73,8 @@ class EvokedLFP:
     - Slope: a line through the samples between 10 and 90 % of the amplitude from the
       slope start to the peak. Both limits are searched backwards from the peak.
 
-    A minimum on the edge of its window is the flank of something else and does not
-    count. Low-pass filter noisy traces first: single noisy samples can pass for a
+    Any other minimum on the edge of its window is the flank of something else and
+    does not count. Low-pass filter noisy traces first: single noisy samples can pass for a
     fiber volley and shorten the slope fit.
 
     Args:
@@ -166,10 +172,10 @@ class EvokedLFP:
         fp = self._field_potential(pulse, end)
         if fp is None:
             return response
-        fv = self._fiber_volley(pulse, fp)
+        fv, amplitude, is_mean = self._fiber_volley(pulse, fp)
         if fv is not None:
             response = replace(
-                response, fv_index=fv, fv_amplitude=-float(self._trace[fv])
+                response, fv_index=fv, fv_amplitude=-amplitude, fv_is_mean=is_mean
             )
         start = self._slope_start(pulse, fv, fp)
         response = replace(
@@ -198,7 +204,8 @@ class EvokedLFP:
             return None
         return peak
 
-    def _fiber_volley(self, pulse: int, fp: int) -> int | None:
+    def _fiber_volley(self, pulse: int, fp: int) -> tuple[int | None, float, bool]:
+        """Index and size of the volley, and whether it is the mean of the window."""
         early = fp < pulse + self._samples(self.early_field_potential)
         gap = self.early_fiber_volley_gap if early else self.fiber_volley_gap
         start, stop = (pulse + self._samples(t) for t in self.fiber_volley_window)
@@ -207,9 +214,17 @@ class EvokedLFP:
         for dip in pulse + self._bumps(self._trace[pulse:fp]):
             large = self._trace[dip] > self.fiber_volley_threshold * self.noise
             if pulse + self._hidden < dip < stop and large:
-                return int(dip)
+                return int(dip), float(self._trace[dip]), False
         start = max(start, pulse + self._hidden)
-        return self._peak(start, stop, self.fiber_volley_threshold)
+        peak = self._peak(start, stop, self.fiber_volley_threshold)
+        if peak is not None:
+            return peak, float(self._trace[peak]), False
+        window = self._trace[start:stop]
+        if window.size >= 3 and int(np.argmax(window)) == window.size - 1:
+            mean = float(np.mean(window))
+            if mean > self.fiber_volley_threshold * self.noise:
+                return (start + stop) // 2, mean, True
+        return None, np.nan, False
 
     def _bumps(self, y: np.ndarray) -> np.ndarray:
         """Local maxima that are at least ``min_width`` wide."""

@@ -90,21 +90,38 @@ def test_slope_start_without_a_bump_is_one_ms_after_the_volley():
     assert r.slope < 0
 
 
+def test_volley_without_a_dip_is_the_mean_of_its_window():
+    # A shoulder at -0.02 from 3 to 5 ms: the minimum of the window is at its end.
+    x = np.arange(2500) / 10 - 100
+    trace = np.interp(x, [1, 3, 5, 11, 30], [0, -0.02, -0.021, -0.06, 0])
+    (r,) = measure(trace)
+    assert r.fv_is_mean
+    # The window goes from 0.9 ms to 4 ms before the peak.
+    assert r.fv_index == (1009 + 1070) // 2
+    assert r.fv_amplitude == pytest.approx(trace[1009:1070].mean())
+    assert r.slope_start == r.fv_index + 10
+    assert r.slope == pytest.approx(-0.039 / 6, rel=0.02)
+    # Its mean has to be above the noise as well.
+    trace[:1000] += noise(0.002, 1000, 1)
+    assert measure(trace)[0].fv_is_mean
+    (r,) = measure(trace, fiber_volley_threshold=100)
+    assert r.fv_index == -1 and not r.fv_is_mean
+
+
 def test_missing_volley():
+    # Known limit: the start of the field potential in the window gives a small mean.
     (r,) = measure(lfp([(100, 0, 0.06)]))
-    assert r.fv_index == -1
-    assert np.isnan([r.fv_amplitude, r.slope_ratio]).all()
+    assert r.fv_is_mean
+    assert -0.005 < r.fv_amplitude < 0
     assert r.fp_amplitude == pytest.approx(-0.06)
     assert r.slope == pytest.approx(-0.01, rel=0.01)
 
 
-def test_missing_volley_in_noise_is_rarely_found():
+def test_missing_volley_in_noise_rarely_gives_a_dip():
     clean = lfp([(100, 0, 0.06)])
-    found = [
-        measure(clean + noise(0.01, clean.size, i, True))[0].fv_index >= 0
-        for i in range(50)
-    ]
-    assert np.mean(found) <= 0.06
+    results = [measure(clean + noise(0.01, clean.size, i, True))[0] for i in range(50)]
+    dips = [r.fv_index >= 0 and not r.fv_is_mean for r in results]
+    assert np.mean(dips) <= 0.06
 
 
 def test_volley_without_a_field_potential_is_not_a_field_potential():
@@ -187,9 +204,9 @@ def test_early_field_potential_uses_the_shorter_gap():
     trace = np.interp(x, [1, 3, 4, 6, 20], [0, -0.02, 0, -0.06, 0])
     (r,) = measure(trace)
     assert r.fp_index == 1060
-    assert r.fv_index == 1030
+    assert r.fv_index == 1030 and not r.fv_is_mean
     (r,) = measure(trace, early_fiber_volley_gap=4)
-    assert r.fv_index == -1
+    assert r.fv_is_mean
 
 
 def test_narrow_volley_is_the_minimum_of_its_window():

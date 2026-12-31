@@ -91,7 +91,8 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | `functions/kde.py` and the `KDEpy` dependency are removed. The old GUI is not a reason to keep code in core | Owner: the old GUI is mostly non-functional and core is finished first. `kde.py` only served its mini analysis plots |
 | 2026-12-31 | C9b details: (a) every value in the ramp epoch table comes from the first spiking ramp of each cycle, or from all ramps when none spikes; (b) with only one of `iv_start`/`iv_end` set, the other side is open; (c) a tau at the limit of the fit window is NaN; (d) epoch classes skip acquisitions they do not accept, also when used without `ExpManager` | Chosen by Claude, not yet reviewed by the owner. (a) keeps speed, tau and lag next to the rheobase they belong to; on the ABF ramp fixture this makes the epoch tau NaN, because a rebound spike follows that ramp |
 | 2026-12-31 | LFP analysis is chunk **C14**, before the v0.1.0 tag | Owner asked to plan it. Until then `lfp` is registered but cannot run, and a release should not contain an empty analysis |
-| 2026-12-31 | C14 details: (a) thresholds are 4 noise SDs for the field potential and 3 for the fiber volley; (b) a minimum on the edge of its search window is not a response; (c) dips closer to the field potential than the fiber volley gap are not a volley; (d) without a volley the slope starts at the highest point before the field potential, and slope / volley is NaN; (e) amplitudes and slopes keep the sign of the trace (negative), unlike C13; (f) later pulses are measured from the baseline before the first pulse, without subtracting the earlier response; (g) `artifact_window` is 0.5 ms; (h) epoch averages only include what was found, next to the fraction found | Chosen by Claude, not yet reviewed by the owner. Measurements are in the C14 session log. (b) and (d) matter for `msn_olfp` 3 and 7: their volley is a shoulder without a dip, the old value was the edge of the window, and the slope now includes the shoulder |
+| 2026-12-31 | C14 details: (a) thresholds are 4 noise SDs for the field potential and 3 for the fiber volley; (b) a minimum on the edge of its search window is not a response; (c) dips closer to the field potential than the fiber volley gap are not a volley; (d) without a volley the slope starts at the highest point before the field potential, and slope / volley is NaN; (e) amplitudes and slopes keep the sign of the trace (negative), unlike C13; (f) later pulses are measured from the baseline before the first pulse, without subtracting the earlier response; (g) `artifact_window` is 0.5 ms; (h) epoch averages only include what was found, next to the fraction found | Chosen by Claude, not yet reviewed by the owner. Measurements are in the C14 session log. (b) does not hold for the end of the fiber volley window, see the next row |
+| 2026-12-31 | LFP: when the minimum of the fiber volley window is at its end, the volley is the **mean of the window**, placed at its middle, if that is above the noise threshold. `Fiber Volley Is Mean` marks these | Owner: recordings are low-pass filtered at about 300 Hz, so the volley is often only a shoulder; the windows were made for this and reaching the end is fine. Consequence: a field potential with no volley at all can get a small one |
 
 ## 4. Command reference
 
@@ -520,6 +521,13 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
 
+### 2026-12-31 — C14 follow-up: fiber volleys without a dip ✅
+
+- Owner answer to the open question of C14 (decision log): the mean of the window when its minimum is at the end. New column `Fiber Volley Is Mean`; the epoch table has the fraction.
+- `msn_olfp` 3 and 7 now have volleys of -0.019 and -0.020 mV (the other eight: -0.015 to -0.025). Their slopes start after the shoulder: -4.5 → -8.5 and -4.0 → -6.2 µV/ms.
+- Known limit: filtered synthetic field potentials of 0.06 mV without any volley get one of 0.002-0.004 mV in 70-100 % of the traces with little noise (0.002 mV before the filter), and in 3-15 % with 0.01 mV.
+- Offline 761 → **763 passed**, network **43 passed**, coverage 95.57 %; all other gates ✅. Next chunk: **C10**.
+
 ### 2026-12-31 — C14 ✅
 
 - `functions/lfp/evoked.py::EvokedLFP` replaces the functions that took `self`; `analysis/lfp` (key `lfp`) adds the config, the tables `Pulse Parameters`, `Acq Parameters` and `Epoch Parameters`, plot data and `ExpManager` support. `find_slope_array_sec` is gone.
@@ -529,7 +537,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - **Slope: the 10-90 % amplitude rule is not less variable than the old sample rule.** Median SD within a recording, 60 repeats with added noise, filtered: 2.5 vs 2.1 µV/ms at 0.01 mV and 4.4 vs 3.7 at 0.02 mV (typical slope 7.5). On unfiltered traces with noise added, 20-35 % of the slopes are NaN. Finding the limits on a smoothed copy (0.5-3 ms) did not help filtered traces, so the rule is as specified. Low-pass filter first; the docstrings say so.
 - Without filtering, noise on the rise is often taken for a volley when there is none (30-50 % on synthetic traces, 1-2.5 % after the filter).
 - The old 49 ms limit of the volley search has no effect with the other default times; it may have been meant as 4.9 ms. Kept as `fiber_volley_window[1]`.
-- **For the owner:** should a volley that is only a shoulder (3 and 7) be reported? That needs another rule, e.g. the flattest point, or setting it by hand (still open in the spec).
+- Volleys that are only a shoulder (3 and 7): changed in the follow-up above.
 - Offline 740 → **761 passed**, network 42 → **43 passed**, coverage 95.56 %. `ruff check`, `ruff format --check`, `ty check` ✅.
 - Next chunk: **C10**.
 

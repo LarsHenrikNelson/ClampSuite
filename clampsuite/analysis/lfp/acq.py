@@ -146,8 +146,14 @@ class LFPAcquisition(BaseAcquisitionAnalysis):
         return index / result.s_r_c, result.data[index]
 
     def fiber_volleys(self) -> PlotOutput:
-        """Time (ms) and value of every fiber volley that was found."""
-        return self._points("fv_index")
+        """Time (ms) and value of every fiber volley that was found.
+
+        A volley measured as the mean of its window has that mean as its value.
+        """
+        result = self._analyzed()
+        x, _ = self._points("fv_index")
+        heights = [r.fv_amplitude for r in result.responses if r.fv_index >= 0]
+        return x, np.array(heights) + result.baseline
 
     def field_potentials(self) -> PlotOutput:
         """Time (ms) and value of every field potential that was found."""
@@ -170,7 +176,9 @@ class LFPAcquisition(BaseAcquisitionAnalysis):
 
         Amplitudes and slopes are negative, like the responses. What was not found is
         NaN. ``slope_per_fiber_volley`` is the slope divided by the fiber volley
-        amplitude (1/ms).
+        amplitude (1/ms). ``fiber_volley_is_mean`` marks volleys without a dip of
+        their own, whose amplitude is the mean of the search window and whose time is
+        its middle.
 
         Args:
             output_type: Unit of the times. ``"samples"`` also changes ``_ms`` in
@@ -198,6 +206,7 @@ class LFPAcquisition(BaseAcquisitionAnalysis):
             "pulse_start_ms": starts,
             "time_after_first_pulse_ms": starts - starts[0],
             "fiber_volley_found": fv_found,
+            "fiber_volley_is_mean": np.array([r.fv_is_mean for r in responses]),
             "fiber_volley_mv": np.array([r.fv_amplitude for r in responses]),
             "fiber_volley_peak_ms": np.where(fv_found, fv_index, np.nan) / result.s_r_c,
             "fiber_volley_time_to_peak_ms": (

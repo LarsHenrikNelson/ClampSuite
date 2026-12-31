@@ -325,27 +325,25 @@ def test_olfp_field_potential(olfp_data_scanimage):
     assert list(pulses.index) == list(range(1, 11))
 
     # Positions (0.1 ms after the pulse) found by the functions of the old class.
-    # Its fiber volleys of 3 and 7 were on the edge of the search window, on the
-    # rise of the field potential, and are no longer reported.
+    # The fiber volleys of 3 and 7 have no dip after the filter. The old class used
+    # the end of the search window; now it is the mean, at the middle of the window.
     field = pulses["Field Potential Time To Peak (ms)"] * 10
     assert field.tolist() == pytest.approx(
         [105, 113, 105, 103, 96, 99, 97, 108, 90, 103]
     )
     volley = pulses["Fiber Volley Time To Peak (ms)"] * 10
-    assert volley.tolist() == pytest.approx(
-        [30, 28, np.nan, 44, 29, 21, np.nan, 23, 33, 22], nan_ok=True
-    )
+    assert volley.tolist() == pytest.approx([30, 28, 37, 44, 29, 21, 33, 23, 33, 22])
     amplitude = pulses["Field Potential (mV)"]
     assert amplitude.between(-0.07, -0.045).all()
-    found = pulses[pulses["Fiber Volley Found"]]
-    assert (found["Field Potential (mV)"] < found["Fiber Volley (mV)"]).all()
-    assert (found["Fiber Volley (mV)"] < 0).all()
+    assert pulses.index[pulses["Fiber Volley Is Mean"]].tolist() == [3, 7]
+    assert pulses["Fiber Volley (mV)"].between(-0.026, -0.014).all()
     assert pulses["Slope (mV/ms)"].between(-0.015, -0.003).all()
 
     (row,) = epoch["Epoch Parameters"].to_dict("records")
     assert row["Acquisitions"] == 10
     assert row["Field Potential Found"] == 1
-    assert row["Fiber Volley Found"] == pytest.approx(0.8)
+    assert row["Fiber Volley Found"] == 1
+    assert row["Fiber Volley Is Mean"] == pytest.approx(0.2)
 
 
 def test_olfp_baseline_has_no_field_potentials(olfp_data_scanimage):

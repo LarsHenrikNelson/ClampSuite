@@ -134,11 +134,19 @@ def test_plot_data_lies_on_the_trace():
         assert plot[1] == pytest.approx(np.interp(plot[0], x, trace))
 
 
+def test_volley_measured_as_a_mean_is_marked():
+    analysis = analyzed(make_acq([0.06], volley=0))
+    _, pulse_data = analysis.data()
+    assert list(pulse_data["fiber_volley_is_mean"]) == [True]
+    _, height = analysis.fiber_volleys()
+    assert height - 0.3 == pytest.approx(pulse_data["fiber_volley_mv"])
+
+
 def test_epoch_tables():
     acqs = [
         make_acq([0.06, 0.03], number=1),
         make_acq([0.12, 0], number=2, volley=0.04),
-        make_acq([0.06, 0.06], number=3, volley=0),
+        make_acq([0.06, 0.06], number=3, volley=-0.02),  # Positive: not a volley.
         make_acq([0.06, 0.06], number=4, isi=100),
     ]
     tables = make_epoch(acqs).df_dict
