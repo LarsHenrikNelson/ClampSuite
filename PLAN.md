@@ -345,25 +345,33 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 **What exists:** `functions/lfp/evoked.py`, functions taken out of the old class that still take `self`. They find the field potential (minimum 4.4-20 ms after the pulse), the fiber volley (first negative peak before it, or a windowed minimum) and the samples of the slope between them, but never compute the slope. Owner ground truth: a small fiber volley first, then a much larger field response, both negative.
 
 **Measurements**
-- Per pulse: fiber volley amplitude and time, field potential amplitude and time, slope of the field potential (mV/ms, regression over the middle 10-90 % as now), ratio of slope to fiber volley.
+- Per pulse: fiber volley amplitude and time, field potential amplitude and time, slope of the field potential (mV/ms, regression between 10 and 90 % of its amplitude), ratio of slope to fiber volley.
 - Amplitudes are measured from a baseline before the first pulse. The current functions return raw values, so they are only right on a detrended trace.
 - Every pulse of a sweep, with the ratio to the first pulse, as in C13.
 - A response that is not found gives NaN, never an exception.
 
 **Structure**
-- Turn the `self` functions into a class like `EvokedPSC`; keep the detection rules, and pin them on `msn_olfp` before changing any code. The fixed times (4.4, 20, 0.9, 7.4 ms, ...) become config fields with the current values as defaults. Remove what is not used then (`find_slope_array_sec` has a second slope rule that the real-data test does not use).
+- Turn the `self` functions into a class like `EvokedPSC`; pin the current detection on `msn_olfp` before changing any code, and keep its rules except where the points below change them. The fixed times (4.4, 20, 0.9, 7.4 ms, ...) become config fields with the current values as defaults. Remove what is not used then (`find_slope_array_sec` has a second slope rule that the real-data test does not use).
 - Stimulus times come from the same rule as C13. Move `EvokedPSCAcquisition._pulse_starts` to a shared place instead of copying it.
 - `artifact_window` as in C13. The fiber volley can start less than 1 ms after an electrical stimulus, so the window must not hide it.
 - Tables as in C13: per pulse, per acquisition, per epoch.
 
-**Ask the owner before starting**
-1. Slope rule: middle 10-90 % of the samples between slope start and peak (now), or 10-90 % / 20-80 % of the *amplitude*? The first depends on the shape near the peak.
-2. Are positive-going responses needed? They give NaN now.
-3. Are hand-set fiber volley, field potential and slope start needed? The old GUI had them. If so, follow the C8l edit rules.
-4. Is a time course over sweeps (normalized slope, e.g. for LTP) needed now or later?
-5. Is there an electrical LFP recording to test on? `msn_olfp` is optical.
+**Owner answers (2026-12-31)**
+- **Slope:** 10-90 % of the *amplitude*, not of the samples.
+- **Direction:** negative only; the owner has never seen a positive-going response. It stays "not found" (NaN).
+- **Search times:** the fixed times come from experimental data. Keep them as defaults.
+- **Noise:** some LFPs are small and noisy, so detection must cope with that (below).
+- **Data:** optical recordings only (`msn_olfp` on GIN). Electrical artifacts can only be tested on synthetic traces.
+- **No LTP:** the owner has not recorded it and has no files. No time course or normalized slope.
 
-**Tests:** synthetic volley and field response with known times, amplitudes and slope, at 10 and 20 kHz, with artifacts, with a missing volley, without a response, and with several pulses; the class on `msn_olfp` (network), replacing the function-level `test_olfp_field_potential` with at least the same checks.
+**Small and noisy responses**
+- Slope: take the amplitude from the slope start (the level after the fiber volley) to the peak. Find the 90 and 10 % crossings going back from the peak, so that noise near the volley is not taken for the rise, and fit a line to the samples between them. NaN when too few samples are left.
+- Report the baseline noise. A field potential or fiber volley that is not above a set number of noise SDs is "not found", like `failure_threshold` in C13. Now the largest noise dip in the window counts as a response.
+- Choose the thresholds on `msn_olfp` and on the same traces with noise added: compare the detection rate and the spread of the slope with the old sample-based rule.
+
+**Still open:** setting the fiber volley, field potential and slope start by hand, as in the old GUI. Not part of C14 unless the owner asks; small, noisy responses are the reason it could be needed. Follow the C8l edit rules then.
+
+**Tests:** synthetic volley and field response with known times, amplitudes and slope, at 10 and 20 kHz, with artifacts, with a missing volley, without a response (noise only), small responses in noise, and several pulses; the class on `msn_olfp` (network), replacing the function-level `test_olfp_field_potential` with at least the same checks.
 **Done when:** offline and network suites green, coverage floor held or raised; `ruff check`, `ruff format --check`, `ty check` exit 0; no function in `functions/lfp` still takes a host `self`.
 
 ### C10 — Release hygiene
@@ -506,7 +514,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 
 ### 2026-12-31 — PLAN amendment: C13 documented, C14 (LFP) planned; `KDEpy` removed
 
-- Owner request. C13 now has a specification that describes what was built. C14 plans the LFP class and comes before C10; its open questions are listed in the spec.
+- Owner request. C13 now has a specification that describes what was built. C14 plans the LFP class and comes before C10; the owner's answers are in the spec.
 - `functions/kde.py`, its 6 tests and the `KDEpy` dependency are removed (decision log). Offline **704 passed**, network **35 passed**, coverage 95.22 %; all other gates ✅.
 - C9b is still the next chunk.
 
