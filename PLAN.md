@@ -32,7 +32,7 @@
 2. A chunk is DONE only when every command in its **Done when** section passes.
 3. No frozen zones are left in this repo (C9a); every file under `clampsuite/` is linted, type-checked and covered.
 4. No `pip install`, no conda, no new dep files. Everything through `uv` / `pyproject.toml`.
-5. Docs (Sphinx) are OUT OF SCOPE except where a chunk explicitly says otherwise.
+5. Docs are OUT OF SCOPE except where a chunk explicitly says otherwise (C15a–C15e do).
 6. When done: set status ✅ with date, append a Session-log entry, commit on `dev_ref`
    (`refactor/CHUNK-N: ...`, `test/CHUNK-N: ...`, `chore/CHUNK-N: ...`).
 
@@ -95,6 +95,10 @@ None since C9a (2026-12-26). The old GUI, `acq/` and `final_analysis/` moved to 
 | 2026-12-31 | The license is BSD-3-Clause from 0.1.0 on (was GPLv3). Do not copy code from Allen Institute packages: their license forbids commercial use, which fits neither BSD nor GPL. Formulas can be used, with the paper cited | Owner is the only author and reports no university claim. Same license as numpy, scipy, pandas and neo |
 | 2026-12-31 | C10: numpy `<2.4` is lifted to `<3` and Python 3.15 is in CI; the old GUI pages in the docs stay, with a notice; the README says that `clampsuitegui` is being rebuilt; the owner does the push, merge, branch deletion and tag | Owner decisions during C10 |
 | 2026-12-31 | LFP: when the minimum of the fiber volley window is at its end, the volley is the **mean of the window**, placed at its middle, if that is above the noise threshold. `Fiber Volley Is Mean` marks these | Owner: recordings are low-pass filtered at about 300 Hz, so the volley is often only a shoulder; the windows were made for this and reaching the end is fine. Consequence: a field potential with no volley at all can get a small one |
+| 2026-12-31 | The chirp fixes (C17) come before the docs (C15) | Owner. The chirp example must not show an unreliable Q |
+| 2026-12-31 | Docs stay on Sphinx, with the Shibuya theme, MyST-NB (pages are notebooks that run in the build) and GitHub Pages instead of Read the Docs. Old GUI pages are deleted. Supersedes the 2026-11-30 deferral and the C10 decision to keep the GUI pages | Owner: readers are other labs, plots must come from code on the page, and an API section is wanted. Jupyter Book 2 (used by the handbook) cannot generate an API reference. Shibuya, PyData and Furo were compared on a sample site |
+| 2026-12-31 | The docs explain the methods of ClampSuite themselves. The [Patch Clamp Handbook](https://larshenriknelson.github.io/PatchClampHandbook/) is further reading only | Owner: the handbook is a general manual, independent of any analysis package |
+| 2026-12-31 | `write_atf` pads the start and the end of the stimulus (C17) | Owner, confirmed with a model cell: the first and last 1/64 of the sweep are at the holding level (C17). Reverses the padding change of `6caa4f6` |
 
 ## 4. Command reference
 
@@ -141,7 +145,12 @@ Legend: ☐ pending · 🔄 in progress · ✅ done · ⏸ deferred-but-planned
 | C14 | LFP analysis class (fiber volley, field potential, slope) | C13 | ✅ 2026-12-31 |
 | C10 | Release hygiene, branches, tag v0.1.0 | C0–C8 (incl. C8l), C9a, C9b, C13, C14 | 🔄 all work on `dev_ref` done 2026-12-31; owner: push, merge, tag (steps in §6) |
 | G1–G6 | GUI rebuild: tracked in `PLAN.md` of the `clampsuitegui` repo (G3 and G4 need C8l, G6 needs C10) | C9a | see there |
-| C15 | Docs redo (Sphinx), next session | work of C10 on `dev_ref` (done) | ☐ |
+| C17 | Chirp and ATF writer fixes (BUG-64 to BUG-68), **next session** | C8f | ☐ |
+| C15a | Docs: new Sphinx site (Shibuya), CI, `sample_data`, Get started, evoked PSC example, API | C17 | ☐ |
+| C15b | Docs: current clamp, ramp and mEPSC examples and methods | C15a | ☐ |
+| C15c | Docs: LFP, loose patch and chirp examples and methods | C15a, C17 | ☐ |
+| C15d | Docs: filtering, how-to pages, missing docstrings | C15a | ☐ |
+| C15e | Docs: switch the links, retire Read the Docs | C15b–C15d | ☐ |
 | C16 | Adaptation measures on a part of the spikes (`ai_sfa`) | C8e | ☐ |
 | C11a | PSC decay fit: per-event fix, isolated flag, epoch average fit | C8g | ☐ |
 | C11b | PSC stacked events: subtract fitted tails | C11a | ☐ |
@@ -427,25 +436,98 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - `CurveFitBase` assumes a fixed parameter namedtuple per model, so a fit with a variable number of events needs either a separate multi-event fitter returning arrays or a per-cluster model — decide before starting.
 **Done when:** same gates; cluster fits recover generator parameters on synthetic clusters and beat C11b on them.
 
-### C15 — Docs redo (owner request 2026-12-31)
+### C17 — Chirp fixes (owner request 2026-12-31; before the docs)
 
-**Goal:** replace the Sphinx docs. The owner found the old ones not very useful, and most of them are out of date. This chunk is the exception to ground rule 5. It can be done before or after the v0.1.0 tag (owner decides); if after, the pages of the old GUI are in the 0.1.0 docs.
+**Goal:** chirp results that can be trusted on real recordings. Fixes BUG-64 to BUG-68.
 
-**State (2026-12-31)**
-- Match the current code: `modules/evoked_psc.rst`, `modules/lfp.rst`, `analysis_methods/ramp_methods.rst`, `getting_started/installation.rst`, `script_usage` (shows `script_example.py`).
-- Old GUI: `getting_started/gui.rst`, `modules/mini_analysis.rst`, `modules/current_clamp.rst` and their screenshots.
-- Out of date: `mini_methods.rst` (code with removed functions, original finder settings), `current_clamp_methods.rst` (no piecewise threshold; delta V of spiking sweeps is described differently), `filtering.rst` (written for the GUI: `fir_zero_1`, input fields). Their background explanations may be worth keeping.
-- Nothing: `chirp`, `spontaneous_spikes`, hand editing, reject/restore, legacy JSON import, `write_atf`, detrending and resampling.
+**Data:** GIN `ABF/chirp/`: `2026_06_24_0003.abf` and `2026_06_24_0008.abf` (3 sweeps each, 10 kHz, 22 s) and the stimulus `chirp_0hz_20hz_20s_25pa.atf` (time + 3 identical columns, 200 000 samples). In the `.atf` the chirp follows 1 s of zeros and runs to the end of the file (about 0 to 19 s of chirp, 0 to 20 Hz, ±25 pA).
 
-**Proposal (ask the owner before writing)**
-- One short page per analysis with the same parts: what it measures, how, settings, tables, limits. Plus pages for loading and preprocessing, `ExpManager`, and hand editing.
-- Generate the settings from the docstrings of the config classes (e.g. `sphinx.ext.autodoc`), so that they cannot differ from the code. Read the Docs must install `clampsuite` then; `.readthedocs.yaml` and `docs/requirements.txt` change.
-- Run the example code of the pages in CI, on the committed ABF files where possible, and build the docs in CI with `-W`. Move the docs dependencies to a uv `docs` group.
-- Say why a method was chosen and what it does badly. The decision log and the bug ledger have the reasons and measurements.
+**Alignment: nothing to strip for these files (measured).** A resistor-capacitor model fitted to the phase from 1 to 18 Hz gives a delay of 1.5 to 2.6 ms between stimulus and response in all 6 sweeps. An offset of 1/64 of the sweep would be 344 ms.
+- `ABFLoader` cuts the 1/64 only when the waveform comes from the epoch table (`nWaveformSource == 1`). For a stimulus file (`2`) it cuts nothing, which is right here. Keep this.
+- The 1 s of zeros at the start of this `.atf` is longer than 1/64 of the sweep, so nothing of the chirp was lost.
+- The recording is 2 s longer than the stimulus on purpose: Clampex does not finish a stimulus when the sweep is too short (owner). `z_complex` cuts both to the shorter one, which is right.
+- Pin the alignment with a test, so that a change in the loader or the writer is noticed.
 
-**Ask the owner:** who the readers are (own lab or others), which figures are wanted, whether the old GUI pages can be deleted, and whether Sphinx stays.
+**What Clampex does with an `.atf` (measured 2026-12-31 by the owner, model cell, `Isec_2` recorded).** File: 64 000 samples made with `write_atf` for 10 kHz, +50 pA in the first and last 2000 samples, −50 pA in samples 30 000 to 35 000.
 
-**Done when:** no page describes the old GUI or removed functions; every analysis in `AnalysisRegistry` has a page; the docs build with `-W` in CI; the examples run in CI; all other gates green.
+| Run | Sweep (samples) | Rate | First pulse | −50 pA | Last pulse |
+|---|---|---|---|---|---|
+| `2026_12_31_0000` | 64 000 | 10 kHz | 1001–2001 | 30 001–35 001 | 62 001–63 001 |
+| `2026_12_31_0001` | 80 000 | 10 kHz | 1251–2001 | 30 001–35 001 | 62 001–78 751 |
+| `2026_12_31_0002` | 50 000 | 10 kHz | 782–2001 | 30 001–35 001 | not played |
+| `2026_12_31_0003` | 160 000 | 20 kHz | none | 30 001–35 001 | 62 001–157 501 |
+
+- **No shift.** Sample `k` of the file is sample `k` of the sweep (recorded one sample later).
+- The first and last 1/64 of the **sweep** are at the holding level. The file runs on underneath, so its data there is lost.
+- After the end of the file its **last value stays on** until the last 1/64 of the sweep. A stimulus that does not end at 0 keeps injecting current.
+- A sweep that is too short cuts the stimulus off. The time column is ignored: at 20 kHz the 10 kHz file plays twice as fast. No warning for either.
+- Each sweep plays the next column. With fewer sweeps than columns the remaining columns never run, without a warning: 6 columns and 3 sweeps play columns 1 to 3 (owner's experience; the test runs have one sweep each).
+- Not known: what plays when there are more sweeps than columns; a holding current other than 0.
+- `0001` is committed as `tests/data/abf/2026_12_31_0001.abf`. The other three are on the owner's drive (`E:\atf_test`).
+
+**Work**
+1. **BUG-64, stimulus column.** Choose the column by the sweep in its file, not by the acquisition number, which counts on over files. `ABFLoader` stores the sweep in `pulse_pattern` (from 0). Check what `ScanImageLoader` and `JSONLoader` put there before using it for them. A single column is still shared by all sweeps.
+2. **BUG-65, baseline.** Subtract the mean before the FFT, from the recording and the stimulus. Decide which part: the time before the chirp or the whole trace.
+3. **BUG-66, Q and resonance.** Use a smoothed impedance curve. Compare on the 6 sweeps before choosing: averaging neighboring frequencies, Welch segments, and pooling the sweeps of an epoch (cross and power spectra averaged first, then divided; follow-up (a) of C8f). Judge by how much Q changes when the zeros before the chirp are cut off, and how much it varies between sweeps of one cell. Also check the reference of Q (now the first frequency above `f0`).
+4. **BUG-67, false pulse.** With `nWaveformSource == 2`, do not build `pulse_segments` from the epoch table. The segment is unknown: use one segment without a current, as for files without an epoch table. Check the effect on `accepts()` of the other analyses.
+5. **BUG-68, `write_atf` padding.** Add an optional sweep length, because the padding depends on it (see the measurements below). For a sweep of `S` samples and data of `n` samples:
+   - start: at least `S / 64` zeros, so that no data is under the hold;
+   - end: at least one zero, because the last value stays on after the end of the file; and the data must end before the last `S / 64` samples;
+   - so `S` must be at least `n * 64 / 62`. A shorter sweep is an error. Without a sweep length, use the shortest one that fits and say in the docstring that a longer sweep in Clampex needs more padding at the start.
+   - Rounding to a multiple of 64 samples has no measured reason (a sweep of 50 000 samples, not a multiple, works; other *file* lengths are not tested). Keep or drop it, but do not claim that Clampex needs it.
+   - The padding is part of the file, so `ChirpAcquisition` needs no change. Update `tests/output/write_atf_test.py` and the `.atf` round trip in `tests/analysis/chirp_test.py`. `write_atf` was never released, so this is not a breaking change.
+6. **Check the stimulus against the recording.** Clampex checks neither the sampling rate nor the time column of an `.atf`, and it cuts the stimulus off without a message when the sweep is too short (owner). `_load_chirp` drops the time column and `z_complex` cuts to the shorter length, so ClampSuite hides both mistakes too. For an `.atf` path: warn when the sampling rate of the file differs from the *recorded* rate (compare before resampling), and when the recording is shorter than the stimulus. Also warn when a file has fewer sweeps than the `.atf` has columns, because part of the stimuli was not played; not when all columns are the same. More sweeps than columns stays an error, unless there is one column. Take the rate from the median time step: in the GIN file the time column stays 0 for the first 1 s.
+7. Add the chirp files to `tests/data_downloads.py` (its helper only knows numbered files) and network tests on them. Offline tests with a synthetic RC cell and a synthetic resonant cell with a known Q.
+
+**Ask the owner:** the smoothing method after the comparison; whether Q is per sweep, per epoch or both.
+
+**Done when:** both files analyze in one `ExpManager` with the `.atf` path; cutting off the zeros before the chirp does not change impedance and Q beyond a tolerance that is written down with its reason; the synthetic cells give the known impedance and Q; no −150 pA segment for these files; `write_atf` pads both ends and the data can be read back at the known position; a wrong sampling rate and a recording that is too short give a warning, the GIN files give none; CHANGELOG entry; all gates green.
+
+### C15a–C15e — Docs redo (owner request 2026-12-31; one session each)
+
+**Goal:** replace the old docs with a site for other labs: examples that run, methods, how-to pages and an API section. These chunks are the exception to ground rule 5. Order: C17, C15a, then the rest.
+
+**Stack**
+- Sphinx, Shibuya theme, `myst-nb`, `autodoc` + `napoleon`, `sphinx-copybutton`, `sphinx-design`, in a uv `docs` group. No `docs/requirements.txt`.
+- Pages are Markdown notebooks. The front matter needs `file_format: mystnb`, otherwise the code cells do not run (a warning only, so build with `-W`).
+- `nb_execution_raise_on_error = True`: a broken example fails the build.
+- `intersphinx` to the handbook works: it publishes an `objects.inv`.
+- Publish with GitHub Pages from CI. One version of the docs, the latest.
+
+**Every example page:** copy, paste and run. The code, its plots and its tables are on the page; nothing refers to a script to download. Data comes from `sample_data`. Parts: what it measures, example, how ClampSuite does it and why, settings, table columns, limits. The decision log and the bug ledger have the reasons and measurements.
+
+**State of the old pages**
+- Match the current code: `modules/evoked_psc.rst`, `modules/lfp.rst`, `analysis_methods/ramp_methods.rst`, `getting_started/installation.rst`.
+- Old GUI, delete: `getting_started/gui.rst`, `modules/mini_analysis.rst`, `modules/current_clamp.rst`, `old_gui_notice.txt` and their screenshots.
+- Rewrite for the current code, keep the explanations: `mini_methods.rst` (code with removed functions, original finder settings), `current_clamp_methods.rst` (no piecewise threshold; delta V of spiking sweeps is described differently), `filtering.rst` (written for the GUI).
+- Missing: `chirp`, `spontaneous_spikes`, hand editing, reject/restore, legacy JSON import, `write_atf`, detrending and resampling.
+
+#### C15a — Site, CI and the first example
+- Shibuya site with logo and colors. Hide the progress messages of `ExpManager` in the output, and shorten the API entries in the sidebar (`toc_object_entries_show_parents = "hide"`).
+- New public function `sample_data(name)`: downloads a named GIN set to `~/.clampsuite` and returns the paths. Move the download code out of `tests/data_downloads.py` and let the tests use it. No new dependency.
+- Home, Get started (install, load, filter, analyze, plot, save), evoked PSC example, API section (`ExpManager`, configs, acquisition and epoch classes, preprocessors, loaders, `write_atf`).
+- Delete the old GUI pages.
+- CI: build with `-W` on every push, with a cache of the GIN files; publish from `main`. The owner enables GitHub Pages in the repository settings.
+- **Done when:** the site builds in CI, the example runs there, no page describes the old GUI, and the owner has approved the look.
+
+#### C15b — Current clamp, ramp and mEPSC
+- Example and method for each. The figures of the deconvolution text are made by code.
+- **Done when:** no page uses removed functions; the build passes with `-W`.
+
+#### C15c — LFP, loose patch and chirp
+- Loose patch: GIN `ABF/spontaneous_spikes/` (6 files; `2026_07_23_0000.abf` gives 38 spikes with default settings). Chirp: the files of C17.
+- **Done when:** every analysis in `AnalysisRegistry` has a page.
+
+#### C15d — Filtering, how-to pages and docstrings
+- Filtering guide for the current classes; detrending and resampling; hand editing; reject/restore; legacy JSON import.
+- How to use `.atf` files with Clampex: `write_atf`, sampling rate, sweep length, padding, several sweeps, checking the recording. Clampex checks none of this itself. Use the measurements in C17, with a plot of the test recordings.
+- Missing docstrings: 8 settings of `PostSynapticAcquisitionConfig` and `baseline_` of the detrend classes.
+- **Done when:** every setting of a config class has a description, checked by a test.
+
+#### C15e — Switch over
+- Links in `pyproject.toml`, `README.md` and `CHANGELOG.md`. Remove `.readthedocs.yaml` and what is left of the old docs. Remove or replace `script_example.*`. The README takes its logo from `docs/source/images/logo.png` on `main`: keep it there or change the link.
+- The owner redirects or removes the Read the Docs project. Step 5 of the C10 list is not needed any more after this.
+- **Done when:** nothing links to Read the Docs; all gates green.
 
 ### C16 — Adaptation measures on a part of the spikes (owner request 2026-12-31, to consider)
 
@@ -569,10 +651,22 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 | BUG-61 | `functions/curve_fit/iv_curve.py::fit_iv` | **Fixed 2026-12-31 (C9b).** Crashed when all currents were the same (scipy raises). Rare before; with `iv_end=0` two cycles with 0 pA as the only current at or below 0 are enough. The resistance is NaN now, and the intercept is the mean voltage when the current is 0 pA (owner's suggestion). statsmodels does not raise, but its pseudo-inverse gives an arbitrary slope (1300 MΩ for three sweeps at −50 pA) | C9b |
 | BUG-62 | `analysis/current_clamp/acq.py::analyze` | **Fixed 2026-12-31.** Analyzing an acquisition again (`ExpManager.analyze_acquisition` with other settings) kept the old `rebound_spike`, `sag_fit` and `mem_tau_fit` when the new run found none. A new `analyze()` of everything was not affected. Results are now reset first | — |
 | BUG-63 | `pyproject.toml` | **Fixed 2026-12-31.** `packages.find` had no limits, so the wheel installed `tests` and `docs` as top-level packages. Only `clampsuite*` is included now | C10 |
+| BUG-64 | `analysis/chirp/acq.py::_chirp_for_acq` | The stimulus column is chosen by acquisition number, which counts on over files. With two 3-sweep ABF files loaded, sweeps 4 to 6 raise `Acquisition 4 has no matching chirp column (chirp has 3 columns)`. Workaround: pass one column | C17 (open) |
+| BUG-65 | `analysis/chirp/acq.py::z_complex` | The resting voltage is not subtracted, and the FFT pads with zeros to a fast length, so the trace gets a step of about −70 mV. It depends on the length: 200 000 samples need no padding, 190 000 do. Cutting off the 1 s of zeros before the chirp raises the peak impedance by 6 to 26 % on the 6 GIN sweeps; with the baseline subtracted the mean from 1 to 5 Hz is the same again (134 and 134 MΩ, 97 and 97 MΩ) | C17 (open) |
+| BUG-66 | `analysis/chirp/acq.py::analyze` | Q, resonance frequency and peak impedance come from single frequency points without smoothing: `z.max() / z[0]`. Peak 177 MΩ where the mean from 1 to 5 Hz is 134. With the baseline subtracted, cutting off the zeros still moves Q, e.g. from 1.08 to 1.46 (`2026_06_24_0008`, first sweep) | C17 (open) |
+| BUG-67 | `loader/neo_loader.py::pulse_from_epoch` | Pulses are read from the epoch table even when the waveform came from a stimulus file (`nWaveformSource == 2`). The GIN chirp files get a −150 pA step from 300 to 1000 ms, but the voltage does not change there (about 18 mV expected) | C17 (open) |
+| BUG-68 | `output/write_to_atf.py::write_atf` | Only the end is padded (to a multiple of 64 samples). The original writer (`046bb44`) added 1/64 of the data length at both ends; `6caa4f6` (2026-11-04) removed it as arbitrary. Clampex holds the first and last 1/64 of the sweep, so a stimulus without padding loses its start: 125 ms of an 8 s sweep. Its last value also stays on after the end of the file (measured, see C17) | C17 (open) |
 
 ## 8. Session log (append newest first)
 
 > Format: `### YYYY-MM-DD — CHUNK-X ✅` + bullets (changes, test deltas, surprises, follow-ups). Delete nothing.
+
+### 2026-12-31 — PLAN amendment: C17 (chirp fixes) added, C15 split into C15a–C15e (no chunk executed)
+
+- Owner request. Order: **C17**, then C15a. Three decision-log rows; BUG-64 to BUG-67 found while testing the owner's new chirp recordings on GIN. BUG-68: the owner wants `write_atf` to pad the start and the end.
+- Checked for the docs: MyST-NB runs the evoked PSC example with plot and table and builds with `-W` in the Shibuya, PyData and Furo themes.
+- Checked for the chirp: the `.atf` and the recordings line up without cutting anything (see C17).
+- Open: whether C17 goes into v0.1.0. Recommended, because the release lists the chirp analysis as new.
 
 ### 2026-12-31 — PLAN amendment: C15 (docs redo) and C16 (spike selection for `ai_sfa`) added (no chunk executed)
 
@@ -588,7 +682,7 @@ Specs, measurements and status moved to `PLAN.md` in the `clampsuitegui` repo at
 - Tip: `uv run --with pytest-xdist pytest -n 4` with `OPENBLAS_NUM_THREADS=1`. Without the variable, parallel runs are several times slower.
 - Not done: `mini_methods.rst` has example code with removed functions (`filtering_functions`, `plot_acq_y`), and `current_clamp_methods.rst` predates the new analysis. The `data` extra (`h5py`) is not used by any code.
 - **License (follow-up):** BSD-3-Clause, see the decision log. `ai_sfa` is written from Druckmann et al. (2007), equation 3; it was close to the code of Allen IPFX, whose license forbids commercial use. Same results on 20 000 random trains.
-- Next chunk: **C15** (docs), then **C16**. Neither needs the tag.
+- Next chunk: **C15** (docs), then **C16**. Neither needs the tag. _(Changed the same day: C17 first, see above.)_
 
 ### 2026-12-31 — C14 follow-up: fiber volleys without a dip ✅
 
